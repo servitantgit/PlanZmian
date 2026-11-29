@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy Policy — Plan Zmian</title>
-  <meta name="description" content="Privacy Policy for Plan Zmian schedule app. No data collection." />
+  <meta name="description" content="Privacy Policy for Plan Zmian, including privacy-friendly website analytics." />
   <style>
     :root {
       --bg: #0f1419;
@@ -97,27 +97,29 @@
     <!-- UK -->
     <div id="lang-uk" class="lang-block active" lang="uk">
       <h1>Політика конфіденційності</h1>
-      <p class="meta">Plan Zmian (графік змін) · Останнє оновлення: 11 вересня 2026</p>
+      <p class="meta">Plan Zmian (графік змін) · Останнє оновлення: 29 листопада 2026</p>
 
       <div class="card">
-        <p><strong>Коротко:</strong> застосунок не збирає, не передає і не продає ваші дані. Усе зберігається лише у вашому браузері. Google Drive — опційна резервна копія, яку ви вмикаєте самі.</p>
+        <p><strong>Коротко:</strong> персональні дані графіка (зміни, відпустки, понаднормові та нотатки) зберігаються у вашому браузері, а синхронізація з Google Drive є опційною. Ми також використовуємо Umami Analytics для загальної статистики відвідуваності. Аналітика не використовує cookies і не збирає ваше ім’я чи електронну пошту, але обробляє технічні дані відвідування в анонімізованій/псевдонімізованій формі.</p>
       </div>
 
       <h2>1. Хто ми</h2>
-      <p>Plan Zmian — це веб-застосунок (PWA) для перегляду графіка змін. Він працює у вашому браузері. У нас немає серверів, які зберігають ваші особисті дані.</p>
+      <p>Plan Zmian — це веб-застосунок (PWA) для перегляду графіка змін. Персональні дані графіка зберігаються локально у вашому браузері або, за вашим бажанням, у вашому Google Drive. Для загальної статистики відвідуваності використовується сторонній сервіс Umami Cloud.</p>
 
       <h2>2. Які дані обробляються</h2>
       <ul>
         <li><strong>Локально в браузері</strong> (localStorage): вибрана бригада, рік, персональні зміни, відпустки, понаднормові, нотатки, налаштування інтерфейсу. Ці дані не залишають ваш пристрій, поки ви самі не увімкнете синхронізацію.</li>
         <li><strong>Google Drive (опційно)</strong>: якщо ви увімкнете резервне копіювання та увійдете в акаунт Google, застосунок зберігає файл із вашими персональними даними лише у <em>вашій</em> папці даних застосунку Google Drive (appDataFolder). Доступ маєте тільки ви та цей застосунок за вашою згодою.</li>
       </ul>
-      <p>Ми <strong>не</strong> збираємо: електронну пошту (окрім тієї, що Google повертає вам під час входу, і вона зберігається лише локально), аналітику, рекламні ідентифікатори, дані про інших користувачів.</p>
+      <li><strong>Статистика відвідуваності (Umami Analytics)</strong>: автоматично збираються перегляди сторінок, URL сторінки, джерело переходу (referrer), назва сторінки, тип браузера, операційна система, тип пристрою, розмір екрана, мова браузера та приблизне місцезнаходження (наприклад, країна/регіон). Ці відомості потрібні для підрахунку відвідувачів, візитів, переглядів і тривалості відвідування. Стандартний код Umami не використовує cookies. Для формування анонімного ідентифікатора відвідувача Umami тимчасово обробляє IP-адресу разом з User-Agent та іншими технічними параметрами; IP-адреса не зберігається як поле стандартного запису аналітики. Такий ідентифікатор є псевдонімізованим, а не гарантією абсолютної анонімності. Umami або його інфраструктурні постачальники можуть окремо обробляти IP-адреси в технічних журналах безпеки та роботи сервісу.</li>
+      </ul>
+      <p>Ми не просимо і не передаємо в Umami ваше ім’я, електронну пошту, персональні зміни, відпустки, понаднормові чи нотатки. У поточній конфігурації підключено стандартне відстеження переглядів сторінок; спеціальні події та рекламні ідентифікатори не налаштовані. Водночас URL сторінки та її назва є частиною стандартної аналітики, тому не слід додавати до адрес сторінок персональні дані.</p>
 
       <h2>3. Навіщо потрібен Google</h2>
       <p>Єдине використання Google — опційна синхронізація вашого файлу даних між вашими пристроями через Google Drive API (області доступу <code>drive.file</code> та <code>drive.appdata</code>). Вхід у Google і синхронізація вмикаються лише за вашою явною дією (галочка / кнопка входу). Ви можете будь-коли вимкнути синхронізацію та вийти з акаунта — тоді токен і локальні посилання на Drive очищаються.</p>
 
       <h2>4. Сторонні сервіси</h2>
-      <p>Окрім Google Identity Services / Google Drive (лише якщо ви увімкнули синхронізацію), застосунок не підключає сторонніх трекерів, аналітики чи реклами.</p>
+      <p>Застосунок використовує Google Identity Services / Google Drive лише для опційної синхронізації та Umami Cloud для статистики відвідуваності. Аналітичні запити надсилаються до сервісу Umami через підключений скрипт. Докладніше про обробку даних сервісом: <a href="https://umami.is/privacy" target="_blank" rel="noopener noreferrer">політика конфіденційності Umami</a> та <a href="https://docs.umami.is/docs/metric-definitions" target="_blank" rel="noopener noreferrer">опис метрик і даних, що збираються</a>.</p>
 
       <h2>5. Зберігання та безпека</h2>
       <p>Дані в браузері залежать від політик вашого браузера (очищення сайту, приватний режим тощо). Файл у Google Drive захищений вашим акаунтом Google. Ми не маємо доступу до вашого Drive.</p>
@@ -142,27 +144,29 @@
     <!-- EN -->
     <div id="lang-en" class="lang-block" lang="en">
       <h1>Privacy Policy</h1>
-      <p class="meta">Plan Zmian (shift schedule) · Last updated: 11 September 2026</p>
+      <p class="meta">Plan Zmian (shift schedule) · Last updated: 29 November 2026</p>
 
       <div class="card">
-        <p><strong>In short:</strong> the app does not collect, transmit, or sell your data. Everything stays in your browser. Google Drive is an optional backup that you turn on yourself.</p>
+        <p><strong>In short:</strong> personal schedule data (shifts, vacations, overtime, and notes) stays in your browser unless you choose Google Drive sync. We also use Umami Analytics to measure overall website traffic. Its standard tracker does not use cookies or ask for your name or email, but it processes technical visit data in an anonymized/pseudonymized form.</p>
       </div>
 
       <h2>1. Who we are</h2>
-      <p>Plan Zmian is a web app (PWA) for viewing shift schedules. It runs in your browser. We do not operate servers that store your personal data.</p>
+      <p>Plan Zmian is a web app (PWA) for viewing shift schedules. Personal schedule data is stored locally in your browser or, if you choose, in your Google Drive. We use the third-party Umami Cloud service to measure overall website traffic.</p>
 
       <h2>2. What data is processed</h2>
       <ul>
         <li><strong>Locally in the browser</strong> (localStorage): selected brigade, year, personal shift changes, vacations, overtime, notes, UI settings. This data does not leave your device unless you enable sync yourself.</li>
         <li><strong>Google Drive (optional)</strong>: if you enable backup and sign in with Google, the app stores a file with your personal data only in <em>your</em> Google Drive application data folder (appDataFolder). Only you and this app (with your consent) can access it.</li>
       </ul>
-      <p>We do <strong>not</strong> collect: email (except what Google returns to you on sign-in, stored only locally), analytics, advertising IDs, or other users’ data.</p>
+      <li><strong>Website analytics (Umami Analytics)</strong>: the standard tracker records page views, page URL, referrer, page title, browser type, operating system, device type, screen size, browser language, and approximate location (such as country/region). These metrics are used to calculate visitors, visits, page views, and visit duration. The standard Umami tracker does not use cookies. To generate an anonymous visitor identifier, Umami temporarily processes the IP address together with the User-Agent and other technical parameters; the IP address is not stored as a field in standard analytics records. The resulting identifier is pseudonymous, not a guarantee of absolute anonymity. Umami or its infrastructure providers may separately process IP addresses in operational and security logs.</li>
+      </ul>
+      <p>We do not ask for or send your name, email address, personal shift changes, vacations, overtime, or notes to Umami. The current configuration uses standard page-view tracking only; custom events and advertising identifiers are not configured. However, the page URL and title are part of standard analytics, so personal data should not be placed in page addresses.</p>
 
       <h2>3. Why Google is used</h2>
       <p>Google is used solely for optional sync of your data file across your devices via the Google Drive API (scopes <code>drive.file</code> and <code>drive.appdata</code>). Sign-in and sync happen only after your explicit action (toggle / sign-in button). You can turn sync off and sign out at any time; the token and local Drive references are then cleared.</p>
 
       <h2>4. Third-party services</h2>
-      <p>Apart from Google Identity Services / Google Drive (only if you enable sync), the app does not use third-party trackers, analytics, or ads.</p>
+      <p>The app uses Google Identity Services / Google Drive for optional sync and Umami Cloud for website traffic statistics. Analytics requests are sent to Umami through the tracking script included on the app page. For details, see the <a href="https://umami.is/privacy" target="_blank" rel="noopener noreferrer">Umami Privacy Policy</a> and <a href="https://docs.umami.is/docs/metric-definitions" target="_blank" rel="noopener noreferrer">Umami metric and data definitions</a>.</p>
 
       <h2>5. Storage and security</h2>
       <p>Browser data depends on your browser’s policies (site data clearing, private mode, etc.). The file in Google Drive is protected by your Google account. We have no access to your Drive.</p>
@@ -187,27 +191,29 @@
     <!-- PL -->
     <div id="lang-pl" class="lang-block" lang="pl">
       <h1>Polityka prywatności</h1>
-      <p class="meta">Plan Zmian (grafik zmian) · Ostatnia aktualizacja: 11 września 2026</p>
+      <p class="meta">Plan Zmian (grafik zmian) · Ostatnia aktualizacja: 29 listopada 2026</p>
 
       <div class="card">
-        <p><strong>W skrócie:</strong> aplikacja nie zbiera, nie przekazuje i nie sprzedaje Twoich danych. Wszystko zostaje w przeglądarce. Google Drive to opcjonalna kopia zapasowa, którą włączasz samodzielnie.</p>
+        <p><strong>W skrócie:</strong> osobiste dane grafiku (zmiany, urlopy, nadgodziny i notatki) pozostają w Twojej przeglądarce, chyba że samodzielnie włączysz synchronizację z Google Drive. Używamy również Umami Analytics do pomiaru ogólnego ruchu na stronie. Standardowy tracker nie używa plików cookie ani nie prosi o imię i nazwisko lub adres e-mail, ale przetwarza techniczne dane wizyty w formie anonimizowanej/pseudonimizowanej.</p>
       </div>
 
       <h2>1. Kim jesteśmy</h2>
-      <p>Plan Zmian to aplikacja webowa (PWA) do przeglądania grafiku zmian. Działa w Twojej przeglądarce. Nie prowadzimy serwerów przechowujących Twoje dane osobowe.</p>
+      <p>Plan Zmian to aplikacja webowa (PWA) do przeglądania grafiku zmian. Dane osobiste grafiku są przechowywane lokalnie w Twojej przeglądarce lub, jeśli tak zdecydujesz, na Twoim Google Drive. Do pomiaru ogólnego ruchu na stronie używamy zewnętrznej usługi Umami Cloud.</p>
 
       <h2>2. Jakie dane są przetwarzane</h2>
       <ul>
         <li><strong>Lokalnie w przeglądarce</strong> (localStorage): wybrana brygada, rok, osobiste zmiany zmian, urlopy, nadgodziny, notatki, ustawienia interfejsu. Te dane nie opuszczają urządzenia, dopóki samodzielnie nie włączysz synchronizacji.</li>
         <li><strong>Google Drive (opcjonalnie)</strong>: jeśli włączysz kopię zapasową i zalogujesz się kontem Google, aplikacja zapisuje plik z Twoimi danymi osobistymi wyłącznie w <em>Twoim</em> folderze danych aplikacji Google Drive (appDataFolder). Dostęp masz tylko Ty oraz ta aplikacja za Twoją zgodą.</li>
       </ul>
-      <p><strong>Nie</strong> zbieramy: adresu e-mail (poza tym, co Google zwraca przy logowaniu — przechowywany tylko lokalnie), analityki, identyfikatorów reklamowych ani danych innych użytkowników.</p>
+      <li><strong>Analityka strony (Umami Analytics)</strong>: standardowy tracker rejestruje odsłony stron, adres URL strony, źródło przejścia (referrer), tytuł strony, typ przeglądarki, system operacyjny, typ urządzenia, rozmiar ekranu, język przeglądarki i przybliżoną lokalizację (np. kraj/region). Dane te służą do obliczania liczby odwiedzających, wizyt, odsłon i czasu wizyty. Standardowy tracker Umami nie używa plików cookie. W celu utworzenia anonimowego identyfikatora odwiedzającego Umami tymczasowo przetwarza adres IP wraz z User-Agent i innymi parametrami technicznymi; adres IP nie jest przechowywany jako pole standardowego rekordu analitycznego. Identyfikator ma charakter pseudonimowy i nie stanowi gwarancji całkowitej anonimowości. Umami lub dostawcy jego infrastruktury mogą odrębnie przetwarzać adresy IP w technicznych logach operacyjnych i bezpieczeństwa.</li>
+      </ul>
+      <p>Nie prosimy o Twoje imię i nazwisko ani adres e-mail i nie przesyłamy do Umami Twoich osobistych zmian, urlopów, nadgodzin ani notatek. Obecna konfiguracja korzysta wyłącznie ze standardowego śledzenia odsłon; niestandardowe zdarzenia i identyfikatory reklamowe nie są skonfigurowane. Adres URL i tytuł strony są jednak częścią standardowych danych analitycznych, dlatego nie należy umieszczać danych osobowych w adresach stron.</p>
 
       <h2>3. Po co używamy Google</h2>
       <p>Google służy wyłącznie do opcjonalnej synchronizacji Twojego pliku danych między urządzeniami przez Google Drive API (zakresy <code>drive.file</code> i <code>drive.appdata</code>). Logowanie i synchronizacja następują tylko po Twojej wyraźnej akcji (przełącznik / przycisk logowania). W każdej chwili możesz wyłączyć synchronizację i wylogować się — token oraz lokalne odwołania do Drive zostaną wyczyszczone.</p>
 
       <h2>4. Usługi zewnętrzne</h2>
-      <p>Poza Google Identity Services / Google Drive (tylko gdy włączysz synchronizację) aplikacja nie korzysta z trackerów, analityki ani reklam firm trzecich.</p>
+      <p>Aplikacja korzysta z Google Identity Services / Google Drive do opcjonalnej synchronizacji oraz z Umami Cloud do statystyk ruchu na stronie. Żądania analityczne są wysyłane do Umami przez skrypt śledzący dołączony do strony aplikacji. Szczegóły znajdują się w <a href="https://umami.is/privacy" target="_blank" rel="noopener noreferrer">Polityce prywatności Umami</a> oraz w <a href="https://docs.umami.is/docs/metric-definitions" target="_blank" rel="noopener noreferrer">opisie metryk i zbieranych danych Umami</a>.</p>
 
       <h2>5. Przechowywanie i bezpieczeństwo</h2>
       <p>Dane w przeglądarce zależą od zasad Twojej przeglądarki (czyszczenie danych witryny, tryb prywatny itd.). Plik w Google Drive chroni Twoje konto Google. Nie mamy dostępu do Twojego Drive.</p>
