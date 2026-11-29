@@ -35,47 +35,50 @@ Primary schedule entities:
 - Shifts: R (morning), P (afternoon), N (night)
 - Free day: empty string internally, displayed as W/free
 - Personal data: custom shifts, vacations, overtime, notes, preferences
-- Public factory schedule: versioned JavaScript data files in git
+- Public factory schedule: Cloudflare D1 is the production source of truth; versioned JavaScript files in git remain the offline / empty-database fallback
 
 Google Drive is optional. It is used only for personal-data backup and
 synchronization between a user's own devices.
 
 ## 2. Runtime Load Order
 
-The script order in `index.html` is significant.
+The script order in `index.html` is significant. Current order:
 
-1. `js/duration.js` (duration contract — pure helpers)
+1. `js/duration.js`
 2. `js/schedules/_core.js`
 3. `js/schedules/_registry.js`
-3. `js/schedules/gillette/metadata.js`
-4. `js/schedules/gillette/2026.js`
-5. `js/schedules/remote.js` (remote factory schedule from Cloudflare D1)
-6. `js/personal/sync-tracking.js`
-7. `js/personal/notes-tracking.js`
-8. `js/overtime-logic.js`
-9. `js/core.js`
-10. `js/ui.js`
-11. `js/edit.js`
-12. `js/dashboard.js`
-13. `js/smart-popup.js`
-14. `js/calendar.js`
-15. `js/views.js`
-16. `js/actions.js`
-17. `js/pwa.js`
-18. `js/sync.js`
-19. `js/admin.js`
-20. `js/i18n/pl.js`
-21. `js/i18n/en.js`
-22. `js/i18n/uk.js`
-23. `js/i18n/i18n.js`
-24. `js/personalization.js`
-25. `js/app-shell.js`
-26. `js/settings.js`
-27. `js/admin-center.js`
-28. `js/main.js`
+4. `js/schedules/gillette/metadata.js`
+5. `js/schedules/gillette/2026.js`
+6. `js/schedules/remote.js`
+7. `js/personal/sync-tracking.js`
+8. `js/personal/notes-tracking.js`
+9. `js/overtime-logic.js`
+10. `js/core.js`
+11. `js/ui.js`
+12. `js/edit.js`
+13. `js/dashboard.js`
+14. `js/smart-popup.js`
+15. `js/calendar.js`
+16. `js/views.js`
+17. `js/actions.js`
+18. `js/pwa.js`
+19. `js/sync.js`
+20. `js/admin.js`
+21. `js/i18n/pl.js`
+22. `js/i18n/en.js`
+23. `js/i18n/uk.js`
+24. `js/i18n/i18n.js`
+25. `js/personalization.js`
+26. `js/app-shell.js`
+27. `js/settings.js`
+28. `js/admin-center.js`
+29. `js/notes-view.js`
+30. `js/main.js`
 
-`main.js` must remain last because it initializes application state and renders
-the initial view.
+`js/duration.js` must load before modules that use its duration helpers.
+`js/schedules/remote.js` loads after the static schedule fallback and before
+`js/core.js`. `main.js` remains last because it initializes application
+state and renders the initial view.
 
 CSS load order is also significant. `css/app-shell.css` is the final normal
 screen cascade layer.
@@ -459,8 +462,16 @@ UI mode
 notifications
 vacation limits
 Data & privacy settings
-Drive backup switch
-automatic Drive sync switch
+Privacy Mode and local personal-data controls
+js/admin.js
+Admin identity and client-side Admin Center visibility. The server remains the authority for protected writes.
+
+js/admin-center.js
+Admin Center, factory editor, local factory drafts, D1 Publish, and optional JavaScript export.
+
+js/notes-view.js
+Full-screen Notes View, filters, navigation to a day, and inline note editing.
+
 js/personalization.js
 Low-level cell appearance:
 
@@ -662,9 +673,18 @@ one, and exposes window.purgeServiceWorkersAndCaches() for a full reset
 (unregister every worker, delete every cache, reload).
 
 9. Tests and Quality Checks
-Run all unit tests:
+Run the repository check (smoke checks + unit tests):
+
+npm run check
+
+Or run the unit-test runner directly:
 
 node tests/run.js
+
+The package declares Node.js >=20; GitHub Actions currently runs Node.js 22.
+The workflow runs smoke checks and unit tests. ESLint is a separate
+`continue-on-error` step, so lint findings do not fail the workflow.
+
 Run translation audit:
 
 node tools/i18n-audit.js
@@ -675,6 +695,7 @@ node --check js/sync.js
 node --check js/settings.js
 The test suites cover pure logic only:
 
+tests/duration.test.js
 tests/notes-tracking.test.js
 tests/overtime-logic.test.js
 tests/schedules-core.test.js
@@ -731,8 +752,9 @@ An installed PWA cannot be moved to a new domain — users must delete it and
 install again from the new URL.
 Some older documentation and historical changelog entries may describe
 removed architecture; this document reflects the current intended design.
-Some legacy CSS and runtime compatibility code remain intentionally during
-stabilization.
+Some legacy CSS and runtime compatibility code remain intentionally. The
+historical regression register in `docs/AGENT.md` is not a verified list of
+currently reproducible defects.
 
 Future product ideas (multi-tenant subdomains, other backlog) are not in
 scope until explicitly scheduled. See docs/future.md (notes only; do not
