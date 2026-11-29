@@ -2,7 +2,7 @@
 
 **Status:** mandatory
 **Updated:** 2026-11-29
-**Project state:** Cloudflare D1 factory schedule live (Phase 1 read + Phase 2 admin Publish). Static `gillette/YYYY.js` is fallback only. Phase 3 history/rollback not started. Drive personal sync unchanged.
+**Project state (verified against `main`, 2026-11-29):** Cloudflare D1 is the public factory-schedule source of truth; public read and admin Publish (Phases 1, 1.5 and 2) are implemented. Static `gillette/YYYY.js` remains the offline / empty-DB fallback. Phase 3 history list and rollback UI/API are not implemented. Personal Google Drive sync remains client-side and separate.
 **Owner language:** Ukrainian
 **Primary UI language:** Polish
 
@@ -109,11 +109,11 @@ Plan Zmian is a Progressive Web App for a four-brigade factory shift schedule.
 - Web App Manifest
 - Google Drive OAuth and Drive API
 - Cloudflare Pages
-- No runtime framework
-- No build system
-- No npm runtime dependencies
+- No browser runtime framework
+- No build/bundling system for the browser application
+- No browser runtime npm dependencies; `package.json` contains development tooling (ESLint) and npm scripts
 - No TypeScript
-- No ES modules
+- Browser application code uses classic scripts, not ES modules; Cloudflare Pages Functions under `functions/` are ES modules
 
 ### Production URL
 
@@ -174,40 +174,44 @@ The actual order in `index.html` is authoritative. Expected current order:
 
 ### JavaScript load order
 
-Expected current order:
+The actual order in `index.html` is authoritative. Current order on
+2026-11-29:
 
-1. `js/schedules/_core.js`
-2. `js/schedules/_registry.js`
-3. `js/schedules/gillette/metadata.js`
-4. `js/schedules/gillette/2026.js`
-5. `js/schedules/remote.js` (remote factory schedule; loads BEFORE `core.js`
-   so the cached server schedule can be applied synchronously)
-6. `js/personal/sync-tracking.js`
-7. `js/personal/notes-tracking.js`
-8. `js/overtime-logic.js`
-9. `js/core.js`
-10. `js/ui.js`
-11. `js/edit.js`
-12. `js/dashboard.js`
-13. `js/smart-popup.js`
-14. `js/calendar.js`
-15. `js/views.js`
-16. `js/actions.js`
-17. `js/pwa.js`
-18. `js/sync.js`
-19. `js/admin.js`
-20. `js/i18n/pl.js`
-21. `js/i18n/en.js`
-22. `js/i18n/uk.js`
-23. `js/i18n/i18n.js`
-24. `js/personalization.js`
-25. `js/app-shell.js`
-26. `js/settings.js`
-27. `js/admin-center.js`
-28. `js/notes-view.js`
-29. `js/main.js`
+1. `js/duration.js`
+2. `js/schedules/_core.js`
+3. `js/schedules/_registry.js`
+4. `js/schedules/gillette/metadata.js`
+5. `js/schedules/gillette/2026.js`
+6. `js/schedules/remote.js`
+7. `js/personal/sync-tracking.js`
+8. `js/personal/notes-tracking.js`
+9. `js/overtime-logic.js`
+10. `js/core.js`
+11. `js/ui.js`
+12. `js/edit.js`
+13. `js/dashboard.js`
+14. `js/smart-popup.js`
+15. `js/calendar.js`
+16. `js/views.js`
+17. `js/actions.js`
+18. `js/pwa.js`
+19. `js/sync.js`
+20. `js/admin.js`
+21. `js/i18n/pl.js`
+22. `js/i18n/en.js`
+23. `js/i18n/uk.js`
+24. `js/i18n/i18n.js`
+25. `js/personalization.js`
+26. `js/app-shell.js`
+27. `js/settings.js`
+28. `js/admin-center.js`
+29. `js/notes-view.js`
+30. `js/main.js`
 
-`main.js` must remain last.
+`js/duration.js` must load before modules that use its duration helpers.
+`js/schedules/remote.js` must load after the static schedule fallback and
+before `js/core.js`. `main.js` remains last because it initializes the
+application after its dependencies are loaded.
 
 ### Current major modules
 
@@ -766,9 +770,9 @@ Do not add factory painting logic to Year or Table views unless explicitly reque
 
 ---
 
-## 10. CURRENT KNOWN REGRESSIONS
+## 10. HISTORICAL REGRESSION REGISTER
 
-These issues are known in the current post-refactor code. Do not assume they are fixed unless the current workspace proves otherwise.
+The items below were recorded during earlier post-refactor investigations. They are **not a verified list of current defects** as of 2026-11-29. Do not report or repair an item solely because it appears here. Reproduce it against the current code and confirm the affected path before treating it as an active bug. Remove or update individual entries only after checking the relevant implementation and tests.
 
 ### Runtime and behavior
 
@@ -1213,11 +1217,9 @@ Check:
 
 ## 17. DOCUMENTATION POLICY
 
-During stabilization, documentation changes are separate from runtime repairs.
+Documentation is maintained as a separate scope from runtime changes. A documentation-only task explicitly requested by the owner is allowed and must not modify application code.
 
-Update documentation only after the repaired behavior has been manually verified.
-
-Current documentation is known to be stale in several places. Do not trust README or PROJECT_DOCS over current code.
+When documenting runtime behavior, inspect the current implementation and tests. Current source code is authoritative where documentation and behavior differ. Do not infer that a historical regression-register entry is still active.
 
 When updating later, synchronize:
 
