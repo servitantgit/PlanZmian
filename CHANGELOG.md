@@ -6,6 +6,10 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/).
 
 ## [Unreleased]
 
+### Documentation
+
+- **Documentation audit (2026-11-29).** Reconciled `docs/AGENT.md` and `docs/PROJECT_DOCS.md` with the current `main` source: corrected the browser script load order (including `duration.js` and `notes-view.js`), clarified browser classic scripts versus Cloudflare Functions ES modules, documented the current package/CI test and lint behavior, updated the D1 schedule source-of-truth description, and removed the obsolete claim that Drive controls still live in Settings. Marked the old regression list as historical/unverified rather than asserting those items are current defects. No application code or runtime behavior changed.
+
 ### Added
 
 - **Remote factory schedule — Phase 2 (admin Publish to D1).** Spec: `docs/ADMIN_BACKEND_SPEC.md`.
