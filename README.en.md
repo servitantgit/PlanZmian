@@ -109,7 +109,7 @@ After installation the app runs full-screen, without the address bar, and works 
 
 ## 📅 Current schedule data
 
-- The repository currently contains the official **Gillette schedule for 2026**.
+- The repository currently contains the official **Gillette schedule for 2026 and 2027**.
 - Supported brigades: **A, B, C, D**.
 - Shifts: **R (morning), P (afternoon), N (night), W (day off)**.
 - Further years are added as separate files in `js/schedules/gillette/`.
@@ -177,7 +177,8 @@ PlanZmian/
 │   │   ├── _registry.js    # Registry + shouldShowPersonalData()
 │   │   └── gillette/
 │   │       ├── metadata.js # Schedule metadata (brigades, shift types)
-│   │       └── 2026.js     # Data for 2026
+│   │       ├── 2026.js     # Data for 2026
+│   │       └── 2027.js     # Data for 2027
 │   ├── personal/
 │   │   ├── sync-tracking.js  # lastModified / lastSync (unsynced state)
 │   │   └── notes-tracking.js # Day notes (add/update/delete, counting)
