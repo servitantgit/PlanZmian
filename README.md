@@ -109,7 +109,7 @@ Funkcja **🔗 Udostępnij widok** w bocznym menu tworzy link do dokładnie tego
 
 ## 📅 Aktualne dane grafiku
 
-- W repozytorium znajduje się aktualnie fabryczny grafik **Gillette na 2026 rok**.
+- W repozytorium znajduje się aktualnie fabryczny grafik **Gillette na lata 2026 i 2027**.
 - Obsługiwane brygady: **A, B, C, D**.
 - Zmiany: **R (rano), P (popołudnie), N (noc), W (wolne)**.
 - Kolejne lata są dodawane jako osobne pliki w `js/schedules/gillette/`.
@@ -177,7 +177,8 @@ PlanZmian/
 │   │   ├── _registry.js    # Registry + shouldShowPersonalData()
 │   │   └── gillette/
 │   │       ├── metadata.js # Metadane schedule (brygady, typy zmian)
-│   │       └── 2026.js     # Dane roku 2026
+│   │       ├── 2026.js     # Dane roku 2026
+│   │       └── 2027.js     # Dane roku 2027
 │   ├── personal/
 │   │   ├── sync-tracking.js  # lastModified / lastSync (unsynced state)
 │   │   └── notes-tracking.js # Notatki dzienne (dodawanie/edycja/usuwanie, liczenie)

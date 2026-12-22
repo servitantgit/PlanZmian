@@ -22,6 +22,7 @@ const ASSETS = [
   './js/schedules/_registry.js',
   './js/schedules/gillette/metadata.js',
   './js/schedules/gillette/2026.js',
+  './js/schedules/gillette/2027.js',
   './js/schedules/remote.js',
   './js/personal/sync-tracking.js',
   './js/personal/notes-tracking.js',
