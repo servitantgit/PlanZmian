@@ -25,8 +25,34 @@ const DRIVE_EMAIL_TRIES_KEY = 'grafik_drive_email_tries';
 const DRIVE_EMAIL_MAX_TRIES = 3;
 
 let gDriveTokenClient = null;
-let gDriveToken = localStorage.getItem('grafik_drive_token') || null;
-let gDriveTokenExpiry = parseInt(localStorage.getItem('grafik_drive_token_expiry') || '0', 10);
+// Access token + expiry live in sessionStorage only, so they die with the
+// tab/session instead of persisting on disk. The long-lived session marker,
+// e-mail, granted scope and file id stay in localStorage (below) — they are
+// what lets silent refresh restore a token after a restart.
+let gDriveToken = sessionStorage.getItem('grafik_drive_token') || null;
+let gDriveTokenExpiry = parseInt(sessionStorage.getItem('grafik_drive_token_expiry') || '0', 10);
+if (!gDriveToken) {
+  // One-time migration: older builds kept the token in localStorage. Move a
+  // legacy copy into sessionStorage so an in-flight session survives the
+  // upgrade; the local copies are deleted right below either way.
+  const legacyToken = localStorage.getItem('grafik_drive_token');
+  if (legacyToken) {
+    gDriveToken = legacyToken;
+    gDriveTokenExpiry = parseInt(localStorage.getItem('grafik_drive_token_expiry') || '0', 10);
+    sessionStorage.setItem('grafik_drive_token', gDriveToken);
+    sessionStorage.setItem('grafik_drive_token_expiry', String(gDriveTokenExpiry));
+  }
+}
+localStorage.removeItem('grafik_drive_token');
+localStorage.removeItem('grafik_drive_token_expiry');
+
+/** Drops the stored access token + expiry from BOTH storages. */
+function clearStoredDriveToken() {
+  sessionStorage.removeItem('grafik_drive_token');
+  sessionStorage.removeItem('grafik_drive_token_expiry');
+  localStorage.removeItem('grafik_drive_token');
+  localStorage.removeItem('grafik_drive_token_expiry');
+}
 let gDriveFileId = localStorage.getItem('grafik_drive_file_id') || null;
 let driveUserEmail = localStorage.getItem('grafik_drive_user_email') || null;
 /** Scope string Google actually granted with the last token (persisted). */
@@ -179,7 +205,7 @@ function hadDriveSession() {
     localStorage.getItem(DRIVE_SESSION_KEY) === '1' ||
     readDriveSessionCookie() ||
     !!driveUserEmail ||
-    !!localStorage.getItem('grafik_drive_token') ||
+    !!sessionStorage.getItem('grafik_drive_token') ||
     !!gDriveGrantedScope ||
     !!localStorage.getItem('grafik_drive_file_id')
   );
@@ -377,8 +403,10 @@ function persistDriveToken(accessToken, expiresInSec, grantedScope) {
   gDriveToken = accessToken;
   const sec = Number(expiresInSec) > 0 ? Number(expiresInSec) : 3600;
   gDriveTokenExpiry = Date.now() + sec * 1000;
-  localStorage.setItem('grafik_drive_token', gDriveToken);
-  localStorage.setItem('grafik_drive_token_expiry', String(gDriveTokenExpiry));
+  sessionStorage.setItem('grafik_drive_token', gDriveToken);
+  sessionStorage.setItem('grafik_drive_token_expiry', String(gDriveTokenExpiry));
+  localStorage.removeItem('grafik_drive_token');
+  localStorage.removeItem('grafik_drive_token_expiry');
   if (grantedScope) {
     gDriveGrantedScope = String(grantedScope);
     localStorage.setItem(DRIVE_TOKEN_SCOPE_KEY, gDriveGrantedScope);
@@ -634,8 +662,7 @@ async function driveFetch(url, options = {}, retry = true) {
     // replay the request. Only if that fails do we surface the stale state.
     gDriveToken = null;
     gDriveTokenExpiry = 0;
-    localStorage.removeItem('grafik_drive_token');
-    localStorage.removeItem('grafik_drive_token_expiry');
+    clearStoredDriveToken();
     if (await trySilentDriveRefresh()) {
       return driveFetch(url, options, false);
     }
@@ -2291,8 +2318,7 @@ function performLogoutDrive() {
   gDriveTokenExpiry = 0;
   gDriveFileId = null;
   driveUserEmail = null;
-  localStorage.removeItem('grafik_drive_token');
-  localStorage.removeItem('grafik_drive_token_expiry');
+  clearStoredDriveToken();
   localStorage.removeItem('grafik_drive_file_id');
   localStorage.removeItem('grafik_drive_user_email');
   localStorage.removeItem(DRIVE_TOKEN_SCOPE_KEY);
@@ -2395,7 +2421,7 @@ function initSync() {
 
   loadGis().then(() => {
     if (gDriveClientId) initGDriveTokenClient();
-    if (localStorage.getItem('grafik_drive_token') || driveUserEmail) {
+    if (sessionStorage.getItem('grafik_drive_token') || driveUserEmail) {
       markDriveSession();
     }
     updateDriveUI();
