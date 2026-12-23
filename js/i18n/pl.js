@@ -369,7 +369,7 @@ window.translations.pl = {
   faqOvertimeCat50: '+50% — zwykłe nadgodziny dzienne',
   faqOvertimeWeekend: '🛠 Praca w dzień wolny lub święto — dodatkowa opcja:',
   faqOvertimeWeekendDesc:
-    'W dniach wolnych/świętach popup jest inny (kolor teal) — jedno pole na 8-13 godzin. Automatyczna kategoryzacja: święto → +200%, niedziela/wolne → +100%.',
+    'W dniach wolnych/świętach popup jest inny (kolor teal) — jedno pole na 0,5-24 godzin. Automatyczna kategoryzacja: święto → +200%, niedziela/wolne → +100%.',
   faqOvertimeNote:
     'Komórka zostaje wizualnie podzielona na części, a pod nią widoczny jest rzeczywisty czas pracy. W widoku miesiąca pojawia się także podsumowanie miesięczne.',
   faqVacationTitle: '🌴 Jak zaznaczać urlopy i kiedy są liczone?',
@@ -608,6 +608,7 @@ window.translations.pl = {
   holidayAssumption: 'Wniebowzięcie NMP',
   holidayAllSaints: 'Wszystkich Świętych',
   holidayIndependence: 'Święto Niepodległości',
+  holidayChristmasEve: 'Wigilia Bożego Narodzenia',
   holidayChristmas1: 'Boże Narodzenie',
   holidayChristmas2: '2. Dzień Bożego Narodzenia',
 

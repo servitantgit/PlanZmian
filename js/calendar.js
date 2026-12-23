@@ -140,7 +140,8 @@ function renderCalendar(direction) {
               d,
               shiftCode,
               'przed',
-              ot.przed.hours
+              ot.przed.hours,
+              { freeDay: isFactoryFreeDay(currentYear, currentMonth, d, selectedShift) }
             );
             const r = cat.h200 > 0 ? 200 : cat.h100 > 0 ? 100 : 50;
             if (r > maxRate) maxRate = r;
@@ -155,7 +156,8 @@ function renderCalendar(direction) {
               d,
               shiftCode,
               'po',
-              ot.po.hours
+              ot.po.hours,
+              { freeDay: isFactoryFreeDay(currentYear, currentMonth, d, selectedShift) }
             );
             const r = cat.h200 > 0 ? 200 : cat.h100 > 0 ? 100 : 50;
             if (r > maxRate) maxRate = r;
@@ -515,7 +517,9 @@ function updateOvertimePreview(hours) {
   }
   const { day, shift, position } = otModalContext;
   const { from, to } = calcOvertimeTime(shift, position, hours);
-  const cat = categorizeOvertime(currentYear, currentMonth, day, shift, position, hours);
+  const cat = categorizeOvertime(currentYear, currentMonth, day, shift, position, hours, {
+    freeDay: isFactoryFreeDay(currentYear, currentMonth, day, selectedShift),
+  });
   const crossesMidnight = to < from;
   preview.style.display = 'block';
   const paid = cat.h50 * 1.5 + cat.h100 * 2 + cat.h200 * 3;
@@ -536,8 +540,12 @@ function updateOvertimePreview(hours) {
 function saveOvertimeFromModal() {
   if (!otModalContext) return;
   const hours = getSelectedHours();
-  if (!hours || hours <= 0) {
-    showToast('error', t('otSelectHours'));
+  if (
+    typeof isValidPrzedPoDuration === 'function'
+      ? !isValidPrzedPoDuration(hours)
+      : !hours || hours <= 0 || hours > 5
+  ) {
+    showToast('error', t('addShiftHoursInvalid'));
     return;
   }
   const note = document.getElementById('otNote').value.trim();
@@ -782,7 +790,8 @@ function renderInfo() {
           selectedDay,
           shiftCode,
           pos,
-          otRaw[pos].hours
+          otRaw[pos].hours,
+          { freeDay: isFactoryFreeDay(currentYear, currentMonth, selectedDay, selectedShift) }
         );
         const percent = cat.h200 > 0 ? 200 : cat.h100 > 0 ? 100 : 50;
         return { hours: otRaw[pos].hours, percent };
