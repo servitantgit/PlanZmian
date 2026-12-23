@@ -878,6 +878,14 @@ function bindFactoryEditorTab(root) {
       publishFactoryScheduleYear(year);
     };
   }
+  const historyBtn = root.querySelector('#factoryHistoryBtn');
+  if (historyBtn) {
+    historyBtn.onclick = () => {
+      const picker = root.querySelector('#factoryYearPicker');
+      const year = picker ? parseInt(picker.value, 10) : new Date().getFullYear();
+      loadFactoryHistory(year, root.querySelector('#factoryHistoryList'));
+    };
+  }
   const exportBtn = root.querySelector('#factoryExportBtn');
   if (exportBtn) {
     exportBtn.onclick = () => {
@@ -941,7 +949,15 @@ function renderFactoryEditorTab() {
           ${t('menuAdminExport') || 'Export .js'}
         </button>
       </div>
-      
+
+      <div style="margin-top:24px; border-top:1px solid var(--border-cell); padding-top:16px;">
+        <h3>${t('adminHistoryTitle') || 'Publication history'}</h3>
+        <p>${t('adminHistoryHint') || 'Restore an earlier published version. Rollback creates a new revision; history is not rewritten.'}</p>
+        <button id="factoryHistoryBtn" class="modal-btn secondary" style="padding:12px 24px;">
+          ${t('adminHistoryLoad') || 'Show history'}
+        </button>
+        <div id="factoryHistoryList" style="margin-top:12px;"></div>
+      </div>
       </div>
   `;
 }
@@ -1001,7 +1017,7 @@ async function adminApiFetch(url, options, retried) {
       headers: { 'Content-Type': 'application/json' },
     });
   }
-  const token = localStorage.getItem('grafik_drive_token');
+  const token = sessionStorage.getItem('grafik_drive_token');
   if (!token) {
     return new Response(JSON.stringify({ error: 'no_token' }), {
       status: 401,
@@ -1014,6 +1030,8 @@ async function adminApiFetch(url, options, retried) {
   });
   const resp = await fetch(url, Object.assign({}, options, { headers, cache: 'no-store' }));
   if (resp.status === 401 && !retried) {
+    sessionStorage.removeItem('grafik_drive_token');
+    sessionStorage.removeItem('grafik_drive_token_expiry');
     localStorage.removeItem('grafik_drive_token');
     localStorage.removeItem('grafik_drive_token_expiry');
     if (typeof ensureDriveToken === 'function') await ensureDriveToken(true);
@@ -1120,6 +1138,9 @@ async function publishFactoryScheduleYear(year) {
     } catch (_) {}
 
     if (resp.status === 200 && body) {
+      // Published draft is now the public schedule; keeping it would
+      // silently overlay a later rollback in the editor.
+      if (typeof window.clearFactoryDraftYear === 'function') window.clearFactoryDraftYear(y);
       showToast(
         'success',
         (t('adminPublishSuccess') || 'Published') +
@@ -1157,12 +1178,7 @@ async function publishFactoryScheduleYear(year) {
           ` (server: ${body.currentRevision}). ` +
           (t('adminPublishConflictHint') || 'Refresh and try again.')
       );
-      try {
-        const r = await fetch('/api/schedule', { cache: 'no-store' });
-        if (r.ok && typeof window.applyRemoteSchedulePayload === 'function') {
-          window.applyRemoteSchedulePayload(await r.json());
-        }
-      } catch (_) {}
+      await refreshRemoteScheduleCache();
       return;
     }
 
@@ -1198,6 +1214,131 @@ async function publishFactoryScheduleYear(year) {
   }
 }
 
+
+/** Fetch /api/schedule, apply it and WRITE the local cache, so
+ *  getExpectedRevisionForYear() sees the fresh revision on retry. */
+async function refreshRemoteScheduleCache() {
+  try {
+    if (typeof scheduleRemoteCheck === 'function') { scheduleRemoteCheck(true); return; }
+    if (typeof window.scheduleRemoteCheck === 'function') { window.scheduleRemoteCheck(true); return; }
+    const r = await fetch('/api/schedule', { cache: 'no-store' });
+    if (!r.ok) return;
+    const payload = await r.json();
+    if (typeof window.applyRemoteSchedulePayload === 'function') {
+      window.applyRemoteSchedulePayload(payload);
+    }
+    try {
+      localStorage.setItem(
+        'planzmian_remote_schedule_v1',
+        JSON.stringify({
+          scheduleId: payload.scheduleId,
+          generatedAt: payload.generatedAt,
+          years: payload.years,
+        })
+      );
+    } catch (_) {}
+  } catch (_) {}
+}
+
+function adminEscapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** Load publication history for a year into the factory tab list. */
+async function loadFactoryHistory(year, listEl) {
+  if (!listEl) return;
+  const y = Number(year);
+  if (!Number.isInteger(y) || y < 2000 || y > 2100) {
+    showToast('error', t('adminInvalidYear') || 'Invalid year');
+    return;
+  }
+  listEl.innerHTML = `<p>${t('adminHistoryLoading') || 'Loading…'}</p>`;
+  try {
+    const resp = await adminApiFetch('/api/admin/schedule/' + y + '/history', { method: 'GET' });
+    let body = null;
+    try { body = await resp.json(); } catch (_) {}
+    if (resp.status !== 200 || !body || !Array.isArray(body.history)) {
+      listEl.innerHTML = `<p>${adminEscapeHtml(t('adminHistoryError') || 'Could not load history')}</p>`;
+      return;
+    }
+    if (!body.history.length) {
+      listEl.innerHTML = `<p>${adminEscapeHtml(t('adminHistoryEmpty') || 'No published revisions yet')}</p>`;
+      return;
+    }
+    const current = Number(body.currentRevision) || 0;
+    listEl.innerHTML = body.history.map((h) => {
+      const rev = Number(h.revision) || 0;
+      const when = h.savedAt ? new Date(h.savedAt).toLocaleString() : '';
+      const isCurrent = rev === current;
+      const btn = isCurrent
+        ? `<span>${adminEscapeHtml(t('adminHistoryCurrent') || 'current')}</span>`
+        : `<button class="modal-btn secondary" data-rollback-rev="${rev}" style="padding:6px 14px;">${adminEscapeHtml(t('adminRollbackBtn') || 'Restore')}</button>`;
+      return `<div style="display:flex; gap:12px; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border-cell);">
+        <span>rev ${rev} · ${adminEscapeHtml(when)} · ${adminEscapeHtml(h.savedBy || '')}</span>${btn}</div>`;
+    }).join('');
+    listEl.querySelectorAll('[data-rollback-rev]').forEach((btn) => {
+      btn.onclick = () => confirmRollbackFactoryYear(y, Number(btn.dataset.rollbackRev), current, listEl);
+    });
+  } catch (err) {
+    listEl.innerHTML = `<p>${adminEscapeHtml(t('adminHistoryError') || 'Could not load history')}</p>`;
+  }
+}
+
+function confirmRollbackFactoryYear(year, toRevision, expectedRevision, listEl) {
+  const hasDraft = typeof window.hasFactoryDraftData === 'function' && window.hasFactoryDraftData(year);
+  const bodyText =
+    (t('adminRollbackConfirmBody', { year: year, revision: toRevision }) ||
+      `Restore ${year} to revision ${toRevision}? This publishes it as a new revision for everyone.`) +
+    (hasDraft ? ' ' + (t('adminRollbackDraftWarning') || 'Your local draft for this year will be cleared.') : '');
+  const doRollback = () => rollbackFactoryScheduleYear(year, toRevision, expectedRevision, listEl);
+  if (typeof showConfirm === 'function') {
+    showConfirm(
+      t('adminRollbackConfirmTitle') || 'Restore earlier version?',
+      bodyText,
+      doRollback,
+      { primaryText: t('adminRollbackBtn') || 'Restore', primaryClass: 'danger' }
+    );
+  } else if (confirm(bodyText)) {
+    doRollback();
+  }
+}
+
+async function rollbackFactoryScheduleYear(year, toRevision, expectedRevision, listEl) {
+  try {
+    const resp = await adminApiFetch('/api/admin/schedule/' + year + '/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ toRevision: toRevision, expectedRevision: expectedRevision }),
+    });
+    let body = null;
+    try { body = await resp.json(); } catch (_) {}
+    if (resp.status === 200 && body) {
+      if (typeof window.clearFactoryDraftYear === 'function') window.clearFactoryDraftYear(year);
+      showToast('success',
+        (t('adminRollbackSuccess') || 'Restored') + ` ${year} · rev ${body.revision}`);
+      await refreshRemoteScheduleCache();
+      if (typeof refreshViews === 'function') refreshViews();
+      loadFactoryHistory(year, listEl);
+      return;
+    }
+    if (resp.status === 409) {
+      showToast('error',
+        (t('adminPublishConflict') || 'Revision conflict') + '. ' +
+        (t('adminPublishConflictHint') || 'Refresh and try again.'));
+      await refreshRemoteScheduleCache();
+      loadFactoryHistory(year, listEl);
+      return;
+    }
+    showToast('error',
+      (t('adminRollbackError') || 'Restore failed') +
+        (body && body.error ? `: ${body.error}` : ` (${resp.status})`));
+  } catch (err) {
+    showToast('error', (t('adminRollbackError') || 'Restore failed') + ': ' +
+      (err && err.message ? err.message : String(err)));
+  }
+}
+
 /* === INITIALIZATION AND EVENT LISTENERS === */
 
 // Initialize admin center state
@@ -1220,6 +1361,8 @@ window.getFactoryScheduleForYear = getFactoryScheduleForYear;
 window.getFactoryDraftForYear = getFactoryDraftForYear;
 window.exportFactorySchedule = exportFactorySchedule;
 window.publishFactoryScheduleYear = publishFactoryScheduleYear;
+window.loadFactoryHistory = loadFactoryHistory;
+window.rollbackFactoryScheduleYear = rollbackFactoryScheduleYear;
 window.adminApiFetch = adminApiFetch;
 window.openAdminCenter = openAdminCenter;
 window.handleResetAllDrafts = handleResetAllDrafts;
