@@ -97,10 +97,32 @@ export async function onRequestPut(context) {
     const newRevision = expected + 1;
 
     // Atomic optimistic locking: the revision check lives INSIDE the write
-    // statement, so two concurrent PUTs cannot both pass. The year write and
-    // the history row go in one D1 batch (single transaction); the history
-    // insert is guarded by changes() so it only lands when the conditional
-    // write actually changed the year row.
+    // statement, so two concurrent PUTs cannot both pass. Everything below
+    // goes in one D1 batch (single transaction), in this order:
+    //   1. preserve the pre-first-Publish seed row in history, before the
+    //      year row is overwritten. It only fires when the current row is
+    //      still the seed at exactly expectedRevision and that revision has
+    //      no history row yet, so a stale PUT copies nothing and the seed
+    //      is preserved exactly once;
+    //   2. the conditional year write;
+    //   3. the history row for the new revision, guarded by changes() so
+    //      it only lands when the conditional write changed the year row;
+    //   4. prune history to the latest 30 revisions for this schedule/year,
+    //      guarded by changes() from step 3 so a stale PUT prunes nothing.
+    const preserveSeed = env.DB.prepare(
+      `INSERT INTO schedule_history
+         (schedule_id, year, revision, data_json, hours_json, saved_at, saved_by)
+       SELECT schedule_id, year, revision, data_json, hours_json, updated_at, updated_by
+       FROM schedule_years
+       WHERE schedule_id = ? AND year = ? AND revision = ? AND updated_by = 'seed'
+         AND NOT EXISTS (
+           SELECT 1 FROM schedule_history
+           WHERE schedule_history.schedule_id = schedule_years.schedule_id
+             AND schedule_history.year = schedule_years.year
+             AND schedule_history.revision = schedule_years.revision
+         )`
+    ).bind(SCHEDULE_ID, year, expected);
+
     const writeYear =
       expected === 0
         ? env.DB.prepare(
@@ -134,8 +156,19 @@ export async function onRequestPut(context) {
        WHERE changes() = 1`
     ).bind(SCHEDULE_ID, year, newRevision, dataJson, hoursJson, now, adminEmail);
 
-    const results = await env.DB.batch([writeYear, writeHistory]);
-    const changed = results && results[0] && results[0].meta ? Number(results[0].meta.changes) : 0;
+    const pruneHistory = env.DB.prepare(
+      `DELETE FROM schedule_history
+       WHERE schedule_id = ? AND year = ? AND changes() = 1
+         AND id NOT IN (
+           SELECT id FROM schedule_history
+           WHERE schedule_id = ? AND year = ?
+           ORDER BY revision DESC, id DESC
+           LIMIT 30
+         )`
+    ).bind(SCHEDULE_ID, year, SCHEDULE_ID, year);
+
+    const results = await env.DB.batch([preserveSeed, writeYear, writeHistory, pruneHistory]);
+    const changed = results && results[1] && results[1].meta ? Number(results[1].meta.changes) : 0;
 
     if (changed !== 1) {
       // Lost the race (or the year state differs from expectedRevision).

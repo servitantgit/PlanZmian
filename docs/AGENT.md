@@ -552,8 +552,14 @@ details in `docs/PROJECT_DOCS.md` §3.2.
   for a new year), and the year + `schedule_history` row for the **new**
   revision are written in one D1 batch; history is guarded by
   `changes() = 1`. A concurrent/stale PUT writes nothing and gets
-  `409 revision_conflict` with `currentRevision`. History pruning to 30 rows
-  and preserving a pre-first-Publish seed row are not implemented yet. `functions/_lib/validate.mjs` is a pure validator and
+  `409 revision_conflict` with `currentRevision`. The same batch first copies
+  a pre-first-Publish seed row (`updated_by = 'seed'` at exactly
+  `expectedRevision`, with no history row for that revision yet) into
+  `schedule_history` before the year row is overwritten, so the seed revision
+  is preserved exactly once, and finally prunes `schedule_history` to the
+  latest 30 revisions per schedule/year; the prune is guarded by `changes()`
+  from the new-revision history insert, so a stale PUT writes nothing at all
+  (no seed copy, no history row, no prune). `functions/_lib/validate.mjs` is a pure validator and
   **never recomputes hours**; `updatedBy` is never returned to a client.
   Client entry point: `publishFactoryScheduleYear(year)` in
   `js/admin-center.js` (📤 on the factory editor bar, Publish in Admin
