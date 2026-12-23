@@ -112,7 +112,7 @@ CREATE INDEX idx_history_year ON schedule_history (schedule_id, year, revision D
 
 `schedule_id` поки завжди `'gillette'`.
 
-Правило запису: у **одному** `db.batch([...])`: (1) вставити поточний рядок у `schedule_history`, якщо він існує; (2) `UPSERT` у `schedule_years` з `revision = old + 1`. Зберігати в історії останні 30 ревізій на рік (видаляти старіші тим самим batch).
+Правило запису (реалізовано 2026-12-23): перевірка ревізії — всередині умовного запису (`UPDATE ... WHERE revision = expectedRevision`; для нового року `INSERT ... SELECT ... WHERE NOT EXISTS`), а рік і рядок `schedule_history` **нової** ревізії пишуться одним `db.batch([...])`, history — тільки при `changes() = 1`. Застарілий/конкурентний PUT нічого не пише й отримує `409`. Відкритий борг фази 3: обрізання історії до останніх 30 ревізій на рік і збереження seed-рядка перед першим Publish досі не реалізовані; rollback не можна вважати готовим, доки це не закрито.
 
 ---
 
@@ -164,7 +164,7 @@ CREATE INDEX idx_history_year ON schedule_history (schedule_id, year, revision D
 ```json
 { "data": {…}, "hours": {…}, "expectedRevision": 3 }
 ```
-- `expectedRevision`: `0` для року, якого ще нема в БД. Якщо не збігається з поточним → `409 {error:'revision_conflict', currentRevision:N}` (щоб два адміни не затерли одне одного).
+- `expectedRevision`: `0` для року, якого ще нема в БД. Перевірка атомарна, всередині умовного UPDATE/INSERT (не окремий SELECT перед записом): якщо не збігається з поточним → `409 {error:'revision_conflict', currentRevision:N}`, нічого не пишеться (щоб два адміни не затерли одне одного навіть одночасно).
 - Ліміт тіла 256 KB → інакше `413`.
 - Успіх: `200 { year, revision, updatedAt }`.
 
