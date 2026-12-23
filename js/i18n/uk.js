@@ -1117,6 +1117,8 @@ window.translations.uk = {
   uploadWarningLoss: 'Втрата',
   uploadWarningHint: 'Якщо це не навмисно — скасуйте й спочатку завантажте дані з Drive.',
   uploadWarningProceed: 'Надіслати попри це',
+  uploadConflictTitle: 'Конфлікт синхронізації',
+  uploadConflictBody: 'Копія на Google Drive змінилась від останньої синхронізації цього пристрою (або належить іншому акаунту). Надсилання перезапише її локальними даними. Якщо не впевнені — скасуйте й спочатку завантажте дані з Drive.',
   driveUploadCancelled: 'Надсилання скасовано',
 
   // === ROLLING BACKUPS (Session 2) ===

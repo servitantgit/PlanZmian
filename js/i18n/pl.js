@@ -1117,6 +1117,8 @@ window.translations.pl = {
   uploadWarningLoss: 'Strata',
   uploadWarningHint: 'Jeśli to nie jest zamierzone — anuluj i najpierw pobierz dane z Drive.',
   uploadWarningProceed: 'Wyślij mimo to',
+  uploadConflictTitle: 'Konflikt synchronizacji',
+  uploadConflictBody: 'Kopia na Google Drive zmieniła się od ostatniej synchronizacji tego urządzenia (lub pochodzi z innego konta). Wysyłka nadpisze ją lokalnymi danymi. Jeśli nie masz pewności — anuluj i najpierw pobierz dane z Drive.',
   driveUploadCancelled: 'Wysyłka anulowana',
 
   // === ROLLING BACKUPS (Session 2) ===

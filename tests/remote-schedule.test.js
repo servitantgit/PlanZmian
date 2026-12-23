@@ -25,6 +25,7 @@ const {
   validateRemoteSchedulePayload,
   applyRemoteSchedulePayload,
   remoteDaysInMonth,
+  resetRemoteAppliedRevisions,
 } = require('../js/schedules/remote.js');
 
 const BRIGADES = ['A', 'B', 'C', 'D'];
@@ -65,6 +66,7 @@ function makeEntry(year, overrides) {
 }
 
 function installRegistryStub() {
+  resetRemoteAppliedRevisions();
   const registered = [];
   global.factorySchedule = {};
   global.factoryMonthHours = {};
@@ -264,4 +266,50 @@ test('remote: schedule id stays gillette', () => {
 
 test('remote: allowed shifts are exactly "", "R", "P", "N"', () => {
   assert.deepStrictEqual(REMOTE_ALLOWED_SHIFTS, ['', 'R', 'P', 'N']);
+});
+
+// ============================================================
+// Downgrade / out-of-order / partial payload protection
+// ============================================================
+
+const { remoteHasNewerRevisions } = require('../js/schedules/remote.js');
+
+test('remote: one damaged year does not block a valid year', () => {
+  resetRemoteAppliedRevisions();
+  installRegistryStub();
+  const bad = makeEntry(2026, { revision: 5 });
+  bad.data['1'].A = new Array(3).fill('R');
+  const payload = { years: { '2026': bad, '2027': makeEntry(2027, { revision: 2 }) } };
+  assert.strictEqual(validateRemoteSchedulePayload(payload), true);
+  assert.strictEqual(remoteHasNewerRevisions(payload), true);
+  const outcome = applyRemoteSchedulePayload(payload);
+  assert.deepStrictEqual(outcome.applied, [2027]);
+  assert.deepStrictEqual(outcome.skipped, [2026]);
+});
+
+test('remote: older revision never rolls the schedule backwards', () => {
+  resetRemoteAppliedRevisions();
+  installRegistryStub();
+  const newer = makeEntry(2026, { revision: 5 });
+  newer.data['1'].A[0] = 'N';
+  applyRemoteSchedulePayload({ years: { '2026': newer } });
+
+  const older = makeEntry(2026, { revision: 3 });
+  older.data['1'].A[0] = 'P';
+  assert.strictEqual(remoteHasNewerRevisions({ years: { '2026': older } }), false);
+  const outcome = applyRemoteSchedulePayload({ years: { '2026': older } });
+  assert.deepStrictEqual(outcome.applied, []);
+  assert.deepStrictEqual(outcome.skipped, [2026]);
+  assert.strictEqual(global.factorySchedule[2026]['1'].A[0], 'N');
+});
+
+test('remote: replayed same revision is skipped', () => {
+  resetRemoteAppliedRevisions();
+  installRegistryStub();
+  applyRemoteSchedulePayload({ years: { '2026': makeEntry(2026, { revision: 2 }) } });
+  const replay = makeEntry(2026, { revision: 2 });
+  replay.data['1'].A[0] = 'P';
+  const outcome = applyRemoteSchedulePayload({ years: { '2026': replay } });
+  assert.deepStrictEqual(outcome.applied, []);
+  assert.strictEqual(global.factorySchedule[2026]['1'].A[0], 'R');
 });

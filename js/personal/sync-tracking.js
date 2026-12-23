@@ -353,6 +353,12 @@ function buildComparableSyncState(payload) {
       cellColors: sourcePrefs.cellColors || {},
       cellSkin: sourcePrefs.cellSkin || 'full',
       vacationLimits,
+      vacationPreUsed:
+        sourcePrefs.vacationPreUsed &&
+        typeof sourcePrefs.vacationPreUsed === 'object' &&
+        !Array.isArray(sourcePrefs.vacationPreUsed)
+          ? sourcePrefs.vacationPreUsed
+          : {},
     },
   };
 }
@@ -431,25 +437,69 @@ function reconcileSyncedFingerprint(remotePayload) {
  * Reads sync metadata from localStorage.
  * @returns {object} - { lastModified: number, lastSync: number, changeCount: number }
  */
+function safeSyncNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? value
+    : 0;
+}
+
 function getSyncMeta() {
   try {
     const raw = localStorage.getItem(SYNC_META_KEY);
     if (!raw) return { lastModified: 0, lastSync: 0, changeCount: 0, revision: 0 };
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('sync meta is not an object');
+    }
     return {
-      lastModified: parsed.lastModified || 0,
-      lastSync: parsed.lastSync || 0,
-      changeCount: typeof parsed.changeCount === 'number' ? parsed.changeCount : 0,
+      lastModified: safeSyncNumber(parsed.lastModified),
+      lastSync: safeSyncNumber(parsed.lastSync),
+      changeCount: safeSyncNumber(parsed.changeCount),
       syncedFingerprint:
         typeof parsed.syncedFingerprint === 'string' ? parsed.syncedFingerprint : '',
       lastKnownDiffCount:
-        typeof parsed.lastKnownDiffCount === 'number' ? parsed.lastKnownDiffCount : null,
-      revision: typeof parsed.revision === 'number' ? parsed.revision : 0,
+        typeof parsed.lastKnownDiffCount === 'number' &&
+        Number.isFinite(parsed.lastKnownDiffCount) &&
+        parsed.lastKnownDiffCount >= 0
+          ? parsed.lastKnownDiffCount
+          : null,
+      revision: safeSyncNumber(parsed.revision),
     };
   } catch (e) {
     console.warn('[sync-tracking] Failed to parse sync meta:', e);
-    return { lastModified: 0, lastSync: 0, changeCount: 0, lastKnownDiffCount: null, revision: 0 };
+    // Corrupt meta must never read as "everything is synced": without a
+    // trustworthy base fingerprint/revision, local data is unsynced.
+    return {
+      lastModified: 0,
+      lastSync: 0,
+      changeCount: 1,
+      lastKnownDiffCount: null,
+      revision: 0,
+      metaCorrupt: true,
+    };
   }
+}
+
+function resetSyncMeta() {
+  try {
+    localStorage.removeItem(SYNC_META_KEY);
+  } catch (e) {
+    console.warn('[sync-tracking] Failed to reset sync meta:', e);
+  }
+}
+
+function markRestoredAsUnsynced(revision) {
+  const meta = getSyncMeta();
+  meta.lastModified = Date.now();
+  meta.lastSync = 0;
+  meta.changeCount = Math.max(1, safeSyncNumber(meta.changeCount));
+  meta.lastKnownDiffCount = null;
+  meta.syncedFingerprint = '';
+  if (typeof revision === 'number' && Number.isFinite(revision)) {
+    meta.revision = Math.max(revision, safeSyncNumber(meta.revision));
+  }
+  delete meta.metaCorrupt;
+  setSyncMeta(meta);
 }
 
 /**
@@ -483,16 +533,107 @@ function updateLastModified() {
  *   Revision only ever advances — a lower/older value is ignored so a
  *   stale caller can never roll it backwards.
  */
-function updateLastSync(revision) {
+function updateLastSync(revision, syncedPayload) {
   const meta = getSyncMeta();
   meta.lastSync = Date.now();
   meta.changeCount = 0;
   meta.lastKnownDiffCount = 0;
-  meta.syncedFingerprint = getSyncFingerprint();
+  // Fingerprint the payload that was actually sent/downloaded, not whatever
+  // local state happens to be when the request finishes. Edits made during
+  // an upload therefore stay visibly unsynced.
+  meta.syncedFingerprint =
+    typeof syncedPayload === 'string'
+      ? syncedPayload
+      : syncedPayload && typeof syncedPayload === 'object'
+        ? getSyncFingerprint(syncedPayload)
+        : getSyncFingerprint();
   if (typeof revision === 'number' && Number.isFinite(revision)) {
-    meta.revision = Math.max(revision, meta.revision || 0);
+    meta.revision = Math.max(revision, safeSyncNumber(meta.revision));
   }
+  delete meta.metaCorrupt;
   setSyncMeta(meta);
+}
+
+/**
+ * Pure upload decision. `confirm` means the Drive copy is not the base this
+ * device last synced with (newer revision, changed fingerprint, or an
+ * existing copy with no trustworthy base), so overwriting it needs an
+ * explicit user decision. Identical content needs no upload at all.
+ */
+function decideDriveUpload(input) {
+  const opts = input && typeof input === 'object' ? input : {};
+  const remotePayload = opts.remotePayload;
+  if (!remotePayload || typeof remotePayload !== 'object') {
+    return { action: 'allow', reason: 'no-remote' };
+  }
+  const localFingerprint = opts.localFingerprint || '';
+  const remoteFingerprint = opts.remoteFingerprint || '';
+  if (localFingerprint && localFingerprint === remoteFingerprint) {
+    return { action: 'identical', reason: 'same-fingerprint' };
+  }
+  const localRevision = safeSyncNumber(opts.localRevision);
+  const remoteRevision =
+    typeof remotePayload.revision === 'number' &&
+    Number.isFinite(remotePayload.revision)
+      ? remotePayload.revision
+      : null;
+  if (remoteRevision !== null && remoteRevision > localRevision) {
+    return { action: 'confirm', reason: 'remote-revision-ahead' };
+  }
+  const syncedFingerprint = opts.syncedFingerprint || '';
+  if (!syncedFingerprint) {
+    return { action: 'confirm', reason: 'no-sync-base' };
+  }
+  if (remoteFingerprint && remoteFingerprint !== syncedFingerprint) {
+    return { action: 'confirm', reason: 'remote-changed-since-sync' };
+  }
+  return { action: 'allow', reason: 'remote-is-sync-base' };
+}
+
+/**
+ * Validates the shape of a downloaded Drive payload before anything is
+ * applied. Old payloads may omit newer categories, but a category that is
+ * present with the wrong type rejects the whole payload: applying half of
+ * it and marking the result synced is how good remote data gets lost.
+ */
+function validateDrivePayload(payload) {
+  const errors = [];
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, errors: ['payload'] };
+  }
+  const objectCategories = [
+    'prefs',
+    'shiftOverrides',
+    'customSchedule',
+    'factorySchedule',
+    'factoryDrafts',
+    'urlops',
+    'overtimes',
+    'notes',
+    'vacationLimits',
+  ];
+  let knownCategories = 0;
+  objectCategories.forEach((key) => {
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) return;
+    knownCategories++;
+    const value = payload[key];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      errors.push(key);
+    }
+  });
+  if (knownCategories === 0) errors.push('empty');
+  if (payload.urlops && typeof payload.urlops === 'object' && !Array.isArray(payload.urlops)) {
+    Object.keys(payload.urlops).forEach((brigade) => {
+      if (!Array.isArray(payload.urlops[brigade])) errors.push('urlops.' + brigade);
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(payload, 'revision') &&
+    (typeof payload.revision !== 'number' || !Number.isFinite(payload.revision))
+  ) {
+    errors.push('revision');
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 /**
@@ -532,6 +673,7 @@ function isRemoteAheadByRevision(localRevision, remotePayload) {
  */
 function hasUnsyncedChanges() {
   const meta = getSyncMeta();
+  if (meta.metaCorrupt) return true;
 
   if (meta.syncedFingerprint) {
     return getSyncFingerprint() !== meta.syncedFingerprint;
@@ -632,6 +774,11 @@ if (typeof window !== 'undefined') {
   window.reconcileSyncedFingerprint = reconcileSyncedFingerprint;
   window.getSyncRevision = getSyncRevision;
   window.isRemoteAheadByRevision = isRemoteAheadByRevision;
+  window.decideDriveUpload = decideDriveUpload;
+  window.validateDrivePayload = validateDrivePayload;
+  window.resetSyncMeta = resetSyncMeta;
+  window.markRestoredAsUnsynced = markRestoredAsUnsynced;
+  window.setSyncMeta = setSyncMeta;
   window.normalizeShiftOverrides = normalizeShiftOverrides;
   window.getPersonalShiftOverrides = getPersonalShiftOverrides;
   window.buildCustomScheduleFromShiftOverrides =
@@ -648,5 +795,13 @@ if (typeof module !== 'undefined' && module.exports) {
     hashSyncString,
     stableSyncSerialize,
     isRemoteAheadByRevision,
+    decideDriveUpload,
+    validateDrivePayload,
+    getSyncMeta,
+    setSyncMeta,
+    updateLastSync,
+    hasUnsyncedChanges,
+    resetSyncMeta,
+    markRestoredAsUnsynced,
   };
 }
