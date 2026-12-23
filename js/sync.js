@@ -9,7 +9,7 @@ const DRIVE_MIME = 'application/json';
 /**
  * Narrow, stable scope used for every token request. Kept deliberately free of
  * identity scopes: adding a scope invalidates the existing Google grant, which
- * turns every silent (prompt:'') refresh into a visible login screen.
+ * turns every silent (prompt:'none') refresh into a visible login screen.
  */
 const DRIVE_SCOPE =
   'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
@@ -74,6 +74,18 @@ let gDriveCheckStale = false; // true when we could not verify Drive (e.g. token
 
 let gDriveRefreshTimer = null;
 let gDriveTokenInflight = null; // Promise for concurrent refresh requests
+let gDriveTokenPending = null; // {resolve, interactive, forceIdentityScope, generation}
+// After a silent refresh fails (no Google session / consent gone / popup
+// blocked), background triggers must not retry on every visibilitychange,
+// menu open and online event — that is what kept throwing the Google
+// window at the user. One quiet retry per cooldown; a user action or the
+// browser coming back online clears it immediately.
+let gDriveSilentFailAt = 0;
+const DRIVE_SILENT_COOLDOWN_MS = 5 * 60000;
+// Bumped on logout / Drive disable so a late GIS callback cannot resurrect
+// a session the user just ended.
+let gDriveAuthGeneration = 0;
+let gDriveGisLoadPromise = null;
 
 function isDriveTokenValid() {
   return !!(gDriveToken && Date.now() < gDriveTokenExpiry - 60000);
@@ -93,8 +105,13 @@ function setDriveFeatureEnabled(on, opts) {
   } catch (e) {
     console.warn('[SYNC] setDriveFeatureEnabled save failed', e);
   }
-  if (!next && typeof scheduleDriveTokenRefresh === 'function') {
-    try { scheduleDriveTokenRefresh(); } catch (_) {}
+  if (!next) {
+    gDriveAuthGeneration++;
+    if (typeof scheduleDriveTokenRefresh === 'function') {
+      try { scheduleDriveTokenRefresh(); } catch (_) {}
+    }
+  } else {
+    gDriveSilentFailAt = 0;
   }
   const silent = opts && opts.silent;
   if (!silent && typeof showToast === 'function' && typeof t === 'function') {
@@ -322,7 +339,7 @@ async function handleAutoSyncCheck() {
 
     if (!hasLocal) {
       // Safe auto-download
-      const ok = await downloadFromDrive(false);
+      const ok = await downloadFromDrive(false, { interactive: false });
       if (ok) {
         showToast('success', '☁️ ' + t('driveAutoSynced'));
         return 'downloaded';
@@ -479,8 +496,9 @@ async function fetchDriveUserEmail() {
       return driveUserEmail;
     }
   } catch (e) {
+    // Network failure (offline) says nothing about the grant — do not burn
+    // one of the few identity-scope attempts on it.
     console.error('[SYNC] fetchDriveUserEmail error:', e);
-    bumpTries();
     return null;
   }
   bumpTries();
@@ -488,21 +506,34 @@ async function fetchDriveUserEmail() {
 }
 
 function loadGis() {
-  return new Promise((resolve) => {
-    if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2)
-      return resolve();
+  if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2)
+    return Promise.resolve(true);
+  if (gDriveGisLoadPromise) return gDriveGisLoadPromise;
+  gDriveGisLoadPromise = new Promise((resolve) => {
     const s = document.createElement('script');
     s.src = 'https://accounts.google.com/gsi/client';
-    s.onload = () => resolve();
-    s.onerror = () => resolve();
+    s.onload = () => resolve(true);
+    s.onerror = () => {
+      // A failed load (offline at startup) must not poison the session:
+      // drop the dead script and the cached promise so the next attempt,
+      // e.g. after the 'online' event, actually retries.
+      s.remove();
+      gDriveGisLoadPromise = null;
+      resolve(false);
+    };
     document.head.appendChild(s);
   });
+  return gDriveGisLoadPromise;
 }
 
 function initGDriveTokenClient() {
   if (!gDriveClientId || typeof google === 'undefined' || !google.accounts) return false;
   try {
-    // prompt is set per requestAccessToken call ('' = silent, consent = interactive)
+    // prompt is overridden per requestAccessToken call. The init default
+    // matters: GIS defaults prompt to 'select_account', which shows the
+    // account chooser on EVERY interactive request that does not override
+    // it. '' means "prompt only the first time access is requested".
+    // login_hint with the known e-mail skips account selection entirely.
     gDriveTokenClient = google.accounts.oauth2.initTokenClient({
       client_id: gDriveClientId,
       // Narrow by default; getRequestedScope() widens it only for the very
@@ -510,17 +541,26 @@ function initGDriveTokenClient() {
       // previously granted scopes attached instead of replacing the grant.
       scope: getRequestedScope(),
       include_granted_scopes: true,
+      prompt: '',
+      login_hint: driveUserEmail || undefined,
       callback: (resp) => {
+        const pending = gDriveTokenPending;
+        gDriveTokenPending = null;
+        gDriveTokenInflight = null;
+        const settle = (ok) => { if (pending) pending.resolve(ok); };
+        if (pending && pending.generation !== gDriveAuthGeneration) {
+          // Logout / Drive-disable happened while Google was answering:
+          // never resurrect the session the user just ended.
+          settle(false);
+          return;
+        }
         if (resp && resp.access_token) {
+          gDriveSilentFailAt = 0;
           persistDriveToken(resp.access_token, resp.expires_in, resp.scope);
-          if (gDriveTokenInflight && gDriveTokenInflight._resolve) {
-            gDriveTokenInflight._resolve(true);
-            gDriveTokenInflight = null;
-          }
+          settle(true);
           // Toast only for interactive login (not silent refresh)
-          if (gDriveTokenClient && gDriveTokenClient._lastInteractive) {
+          if (pending && pending.interactive) {
             showToast('success', `☁️ ${t('driveLoggedIn')}`);
-            gDriveTokenClient._lastInteractive = false;
           }
           fetchDriveUserEmail().finally(() => {
             refreshAfterDriveAuth();
@@ -529,26 +569,23 @@ function initGDriveTokenClient() {
             } catch (_) {}
           });
         } else {
-          if (gDriveTokenInflight && gDriveTokenInflight._resolve) {
-            gDriveTokenInflight._resolve(false);
-            gDriveTokenInflight = null;
-          }
+          if (pending && !pending.interactive) gDriveSilentFailAt = Date.now();
+          settle(false);
           // Silent failure: do not toast (expired session / no Google cookie)
-          if (gDriveTokenClient && gDriveTokenClient._lastInteractive) {
+          if (pending && pending.interactive) {
             showToast('error', `☁️ ${t('driveLoginFailed')}`);
-            gDriveTokenClient._lastInteractive = false;
           }
         }
       },
       error_callback: (err) => {
         console.warn('[SYNC] token error:', err);
-        if (gDriveTokenInflight && gDriveTokenInflight._resolve) {
-          gDriveTokenInflight._resolve(false);
-          gDriveTokenInflight = null;
-        }
-        if (gDriveTokenClient && gDriveTokenClient._lastInteractive) {
+        const pending = gDriveTokenPending;
+        gDriveTokenPending = null;
+        gDriveTokenInflight = null;
+        if (pending && !pending.interactive) gDriveSilentFailAt = Date.now();
+        if (pending) pending.resolve(false);
+        if (pending && pending.interactive && pending.generation === gDriveAuthGeneration) {
           showToast('error', `☁️ ${t('driveLoginFailed')}`);
-          gDriveTokenClient._lastInteractive = false;
         }
       },
     });
@@ -562,8 +599,13 @@ function initGDriveTokenClient() {
 /**
  * Request a new access token.
  * @param {{ interactive?: boolean, forceIdentityScope?: boolean }} opts
- *   interactive true → user-initiated; Google shows UI only if needed
- *   interactive false → prompt:'' (no UI when possible)
+ *   interactive true → user-initiated; prompt:'' (Google shows UI only the
+ *     first time access is requested, or when consent is really needed)
+ *   interactive false → prompt:'none' (Google must not display any
+ *     authentication or consent screen; it errors instead). This is the
+ *     only mode background auto-sync may use — prompt:'' still opens the
+ *     GIS popup window and shows account selection when several Google
+ *     accounts are signed in, which is exactly the window users saw.
  *   forceIdentityScope true → always request openid email (admin API path 7.4)
  * @returns {Promise<boolean>}
  */
@@ -573,40 +615,66 @@ function requestDriveAccessToken(opts) {
   if (!gDriveTokenClient) initGDriveTokenClient();
   if (!gDriveTokenClient) return Promise.resolve(false);
 
-  // Coalesce parallel requests
-  if (gDriveTokenInflight) return gDriveTokenInflight;
+  // Coalesce parallel requests — but never let a silent background attempt
+  // swallow a user-initiated one: if the silent attempt fails, the user's
+  // click must still get its interactive request instead of a silent false.
+  if (gDriveTokenInflight && gDriveTokenPending) {
+    const pending = gDriveTokenPending;
+    const covered =
+      pending.interactive ||
+      (!interactive && (!forceIdentityScope || pending.forceIdentityScope));
+    if (covered) return gDriveTokenInflight;
+    return gDriveTokenInflight.then((ok) =>
+      ok ? true : requestDriveAccessToken(opts)
+    );
+  }
 
   let resolveFn;
   gDriveTokenInflight = new Promise((resolve) => {
     resolveFn = resolve;
   });
-  gDriveTokenInflight._resolve = resolveFn;
+  const pending = {
+    resolve: resolveFn,
+    interactive: interactive,
+    forceIdentityScope: forceIdentityScope,
+    generation: gDriveAuthGeneration,
+  };
+  gDriveTokenPending = pending;
 
-  gDriveTokenClient._lastInteractive = interactive;
   try {
-    // Do NOT force prompt:'consent' on every login — that always shows the
-    // second "app wants access / make sure you trust this app" screen.
-    // Scope is set per call so the identity scope disappears from every
-    // request once the e-mail is known; prompt:'' means "no UI if possible".
-    // forceIdentityScope: admin publish when server returns email_scope_required.
+    // Do NOT force prompt:'consent' or 'select_account' — both show Google
+    // UI on every login. Background requests use prompt:'none' and the
+    // narrow Drive scope only: widening scope in the background (identity
+    // scope until the e-mail is learned) is another way to turn a silent
+    // refresh into a consent screen. login_hint skips account selection.
     const scope = forceIdentityScope
       ? DRIVE_SCOPE + ' ' + IDENTITY_SCOPE
-      : getRequestedScope();
-    const cfg = { scope: scope, include_granted_scopes: true };
-    if (!interactive) cfg.prompt = '';
+      : interactive
+        ? getRequestedScope()
+        : DRIVE_SCOPE;
+    const cfg = {
+      scope: scope,
+      include_granted_scopes: true,
+      prompt: interactive ? '' : 'none',
+      login_hint: driveUserEmail || undefined,
+    };
     gDriveTokenClient.requestAccessToken(cfg);
   } catch (e) {
     console.warn('[SYNC] requestAccessToken:', e);
-    resolveFn(false);
+    if (gDriveTokenPending === pending) gDriveTokenPending = null;
     gDriveTokenInflight = null;
+    if (!interactive) gDriveSilentFailAt = Date.now();
+    resolveFn(false);
     return Promise.resolve(false);
   }
 
   // Safety timeout
   setTimeout(() => {
-    if (gDriveTokenInflight && gDriveTokenInflight._resolve === resolveFn) {
-      resolveFn(isDriveTokenValid());
+    if (gDriveTokenPending === pending) {
+      gDriveTokenPending = null;
       gDriveTokenInflight = null;
+      if (!interactive && !isDriveTokenValid()) gDriveSilentFailAt = Date.now();
+      resolveFn(isDriveTokenValid());
     }
   }, interactive ? 120000 : 8000);
 
@@ -614,14 +682,26 @@ function requestDriveAccessToken(opts) {
 }
 
 /**
- * Attempts a silent (no popup) token refresh via GIS prompt:''. Only makes
+ * Attempts a silent (no UI) token refresh via GIS prompt:'none'. Only makes
  * sense if the user had a Drive session before — otherwise there is no
- * grant to refresh and Google would silently fail anyway.
+ * grant to refresh and Google would fail anyway. After a failure, retries
+ * are cooled down so background triggers cannot keep opening Google
+ * windows; a user action or regained connectivity clears the cooldown.
  */
 async function trySilentDriveRefresh() {
   if (!driveFeatureOn()) return false;
   if (isDriveTokenValid()) return true;
   if (!hadDriveSession() && !hasGrantedDriveScopes()) return false;
+  if (Date.now() - gDriveSilentFailAt < DRIVE_SILENT_COOLDOWN_MS) return false;
+  if (!gDriveTokenClient) {
+    // GIS may have failed to load at startup (offline); retry loading it
+    // now instead of failing every refresh until a page reload.
+    if (!(await loadGis())) {
+      gDriveSilentFailAt = Date.now();
+      return false;
+    }
+    initGDriveTokenClient();
+  }
   const ok = await requestDriveAccessToken({ interactive: false });
   if (ok) gDriveCheckStale = false;
   return ok;
@@ -629,11 +709,12 @@ async function trySilentDriveRefresh() {
 
 /**
  * Ensure a valid token before Drive API calls.
- * - interactiveFallback=true: show Google UI if needed (user-initiated action).
- * - interactiveFallback=false: try a silent refresh first (prompt:''); never
- *   shows a popup. This is what lets auto-sync checks recover after the
- *   access token expires while the app was backgrounded, instead of doing
- *   nothing until the user manually logs out and back in.
+ * - interactiveFallback=true: user-initiated action; a silent prompt:'none'
+ *   attempt goes first, and only its failure may show Google UI.
+ * - interactiveFallback=false: silent prompt:'none' only; never shows a
+ *   login or consent screen. This is what lets auto-sync checks recover
+ *   after the access token expires while the app was backgrounded, instead
+ *   of doing nothing until the user manually logs out and back in.
  */
 async function ensureDriveToken(interactiveFallback) {
   if (!driveFeatureOn()) return false;
@@ -1363,15 +1444,18 @@ async function uploadToDriveLocked(force = false) {
 }
 
 /* === ODCZYT === */
-async function downloadFromDrive(confirmOverwrite = false) {
+async function downloadFromDrive(confirmOverwrite = false, options = {}) {
   return withDriveSyncLock('download', () =>
-    downloadFromDriveLocked(confirmOverwrite)
+    downloadFromDriveLocked(confirmOverwrite, options)
   );
 }
 
 async function downloadFromDriveLocked(confirmOverwrite = false, options = {}) {
-  if (!(await ensureDriveToken(true))) {
-    showToast('warn', `☁️ ${t('driveLoginRequired')}`);
+  // Auto-sync downloads pass interactive:false — background work must never
+  // surface Google login UI. Manual downloads keep the interactive path.
+  const interactive = !options || options.interactive !== false;
+  if (!(await ensureDriveToken(interactive))) {
+    if (interactive) showToast('warn', `☁️ ${t('driveLoginRequired')}`);
     return false;
   }
   try {
@@ -2443,6 +2527,8 @@ function logoutDrive() {
  * Called after user confirms (or if no unsynced changes exist).
  */
 function performLogoutDrive() {
+  gDriveAuthGeneration++;
+  gDriveSilentFailAt = 0;
   if (gDriveRefreshTimer) {
     clearTimeout(gDriveRefreshTimer);
     gDriveRefreshTimer = null;
@@ -2557,6 +2643,7 @@ function initSync() {
   // Registered unconditionally (handlers check the opt-in themselves), so
   // enabling Drive later in the session still gets online/visibility retry.
   window.addEventListener('online', () => {
+    gDriveSilentFailAt = 0;
     if (isDriveAutoSyncEnabled() && isDriveLoggedIn()) {
       handleAutoSyncCheck();
     }
