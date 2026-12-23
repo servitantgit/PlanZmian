@@ -267,12 +267,12 @@ function renderDashboard() {
         const actualTime = getActualWorkTime(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, selectedShift, shiftCode);
         const parts = [];
         if (otActive.przed) {
-          const cat = categorizeOvertime(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, shiftCode, 'przed', otActive.przed.hours);
+          const cat = categorizeOvertime(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, shiftCode, 'przed', otActive.przed.hours, { freeDay: isFactoryFreeDay(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, selectedShift) });
           const dom = cat.h200 > 0 ? '+200%' : cat.h100 > 0 ? '+100%' : '+50%';
           parts.push(`⬅ ${formatDurationHoursI18n(otActive.przed.hours)} ${dom}`);
         }
         if (otActive.po) {
-          const cat = categorizeOvertime(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, shiftCode, 'po', otActive.po.hours);
+          const cat = categorizeOvertime(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, shiftCode, 'po', otActive.po.hours, { freeDay: isFactoryFreeDay(activeContext.activeYear, activeContext.activeMonth, activeContext.activeDay, selectedShift) });
           const dom = cat.h200 > 0 ? '+200%' : cat.h100 > 0 ? '+100%' : '+50%';
           parts.push(`${formatDurationHoursI18n(otActive.po.hours)} ${dom} ➡`);
         }

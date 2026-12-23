@@ -1014,6 +1014,14 @@ function getActualWorkTime(year, month, day, brigade, shift) {
   return `${fmt(realStart)}-${fmt(realEnd)}`;
 }
 
+/** True when the factory schedule has no shift that day for the brigade. */
+function isFactoryFreeDay(year, month, day, brigade) {
+  const arr =
+    factorySchedule[year] && factorySchedule[year][month] && factorySchedule[year][month][brigade];
+  if (!arr || day < 1 || day > arr.length) return true;
+  return !['R', 'P', 'N'].includes(arr[day - 1]);
+}
+
 function getMonthOvertimeSummary(year, month, brigade) {
   const dim = daysInMonthCal(year, month);
   const days = [];
