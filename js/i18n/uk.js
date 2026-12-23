@@ -473,6 +473,7 @@ window.translations.uk = {
   menuSectionSettings: 'Налаштування',
   menuSettings: 'Налаштування',
   settingsTitle: '⚙️ Налаштування',
+  storageFull: 'Сховище заповнене — зміни можуть не зберегтися',
   settingsColors: 'Кольори клітинок',
   settingsColorsDesc: 'Ранок, день, ніч, відпустка',
   settingsSkin: 'Скін клітинок',

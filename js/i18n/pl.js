@@ -474,6 +474,7 @@ window.translations.pl = {
   menuSectionSettings: 'Ustawienia',
   menuSettings: 'Ustawienia',
   settingsTitle: '⚙️ Ustawienia',
+  storageFull: 'Brak miejsca w pamięci — zmiany mogą się nie zapisać',
   settingsColors: 'Kolory komórek',
   settingsColorsDesc: 'Rano, popołudnie, noc, urlop',
   settingsSkin: 'Wygląd komórek',

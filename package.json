@@ -7,7 +7,8 @@
     "test": "node --test tests/*.test.js",
     "lint": "eslint js/duration.js js/overtime-logic.js js/smart-popup.js js/schedules/_core.js --max-warnings 20",
     "lint:all": "eslint js/ --max-warnings 200",
-    "check": "npm run smoke && npm test"
+    "i18n": "node tools/i18n-audit.js",
+    "check": "npm run smoke && npm test && npm run i18n"
   },
   "engines": {
     "node": ">=20"
