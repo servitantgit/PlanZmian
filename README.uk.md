@@ -6,6 +6,8 @@ PWA-застосунок для роботи з графіками змін 4 б
 
 **Демо:** [https://planzmian.pages.dev/](https://planzmian.pages.dev/)
 
+**Android-застосунок:** [PlanZmian-Android](https://github.com/servitantgit/PlanZmian-Android) — нативний клієнт, читає той самий публічний графік з `/api/schedule`.
+
 ![Status](https://img.shields.io/badge/status-production-brightgreen)
 ![Tests](https://github.com/servitantgit/PlanZmian/actions/workflows/test.yml/badge.svg)
 ![PWA](https://img.shields.io/badge/PWA-ready-blue)
@@ -123,7 +125,7 @@ PWA-застосунок для роботи з графіками змін 4 б
 - **i18n**: власна проста система перекладів у `js/i18n/` (3 мови, без зовнішніх залежностей)
 - **PWA**: Service Worker + Web App Manifest
 - **Google Drive API** (OAuth 2.0)
-- **Хостинг**: GitHub Pages
+- **Хостинг**: Cloudflare Pages (Pages Functions + D1); GitHub Pages обслуговує лише legacy redirect stub у `docs/`
 - **CI/CD**: GitHub Actions (автоверсіонування кешу SW при кожному push)
 
 ### Вимоги
@@ -281,7 +283,7 @@ PlanZmian/
 
 ## 🔒 Приватність
 
-Усі дані зберігаються локально в браузері користувача. Застосунок не збирає аналітику і не надсилає дані на наші сервери. Повний текст: **[Політика конфіденційності](./privacy.html)** (UK / EN / PL).
+Персональні дані зберігаються локально в браузері користувача і не надсилаються на наші сервери. Сайт використовує Umami Analytics (без cookies) для загальної статистики відвідуваності. Повний текст: **[Політика конфіденційності](./privacy.html)** (UK / EN / PL).
 
 **Режим приватності** (Налаштування → Дані та приватність або перемикач у меню) ховає особисті дані на екрані (відпустки, надгодини, нотатки, власні зміни) і показує лише заводський графік. Це незалежно від входу в Google.
 

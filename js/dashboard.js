@@ -317,8 +317,8 @@ function renderDashboard() {
       onU = isUrlop(yy, mm, dd, selectedShift);
     }
 
-    const cls = onU ? 'U' : isWolne(s) ? 'W' : s;
-    const label = onU ? '🌴' : isWolne(s) ? '🏖' : s;
+    const cls = onU ? 'U' : isWolne(s) ? 'W' : ['R', 'P', 'N'].includes(s) ? s : 'W';
+    const label = onU ? '🌴' : isWolne(s) ? '🏖' : ['R', 'P', 'N'].includes(s) ? s : '🏖';
     let otBadge = '';
     if (!hidePrivate) {
       const otChip = getOvertimes(yy, mm, dd, selectedShift);
@@ -326,7 +326,7 @@ function renderDashboard() {
       otBadge = hasOT ? '<span class="ddc-ot">⏱</span>' : '';
     }
     upcomingHtml += `
-      <div class="dash-day-chip chip-${cls}" onclick="jumpToDate(${yy},${mm},${dd})">
+      <div class="dash-day-chip chip-${cls}" data-jump-year="${yy}" data-jump-month="${mm}" data-jump-day="${dd}">
         <div class="ddc-day">${String(dayNames[(dt.getDay() + 6) % 7] || '').slice(0, 2)}</div>
         <div class="ddc-date">${dd}</div>
         <div class="ddc-shift">${label}</div>
@@ -375,6 +375,18 @@ function renderDashboard() {
       ${vacationCard}
     </div>
   `;
+
+  dv.querySelectorAll('.dash-day-chip[data-jump-year]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (typeof jumpToDate === 'function') {
+        jumpToDate(
+          Number(chip.getAttribute('data-jump-year')),
+          Number(chip.getAttribute('data-jump-month')),
+          Number(chip.getAttribute('data-jump-day'))
+        );
+      }
+    });
+  });
 
 }
 
