@@ -31,7 +31,7 @@ Aplikacja PWA do zarządzania grafikami zmian dla 4 brygad pracujących w system
 - 🔄 **Auto-update** — automatyczne powiadomienie o nowej wersji z jednym kliknięciem
 - 🔗 **Udostępnianie kontekstowe** — link dokładnie do widoku, który oglądasz
 - 📥 **Eksport .ics** do kalendarza, **druk**
-- ☁️ **Google Drive** — opcjonalny backup/synchronizacja (domyślnie wyłączone; włącz w Ustawienia → Prywatność)
+- ☁️ **Google Drive** — opcjonalny backup/synchronizacja (domyślnie wyłączone; włącz w karcie Drive w bocznym menu)
 
 ## 📸 Zrzuty ekranu
 
