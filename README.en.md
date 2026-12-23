@@ -6,6 +6,8 @@ A PWA for managing shift schedules of 4 brigades working a 3-shift system (Morni
 
 **Demo:** [https://planzmian.pages.dev/](https://planzmian.pages.dev/)
 
+**Android app:** [PlanZmian-Android](https://github.com/servitantgit/PlanZmian-Android) — native client reading the same public schedule from `/api/schedule`.
+
 ![Status](https://img.shields.io/badge/status-production-brightgreen)
 ![Tests](https://github.com/servitantgit/PlanZmian/actions/workflows/test.yml/badge.svg)
 ![PWA](https://img.shields.io/badge/PWA-ready-blue)
@@ -123,7 +125,7 @@ After installation the app runs full-screen, without the address bar, and works 
 - **i18n**: a small in-house translation system in `js/i18n/` (3 languages, no external dependencies)
 - **PWA**: Service Worker + Web App Manifest
 - **Google Drive API** (OAuth 2.0)
-- **Hosting**: GitHub Pages
+- **Hosting**: Cloudflare Pages (Pages Functions + D1); GitHub Pages serves only the legacy redirect stub in `docs/`
 - **CI/CD**: GitHub Actions (SW cache auto-versioning on every push)
 
 ### Requirements
@@ -281,7 +283,7 @@ All sync settings are in one place: **⚙ Sync options** in the side menu → Go
 
 ## 🔒 Privacy
 
-All data is stored locally in the user's browser. The app does not collect analytics and does not send data to any server of ours. Full text: **[Privacy Policy](./privacy.html)** (EN / UK / PL).
+Personal data is stored locally in the user's browser and is not sent to any server of ours. The site uses Umami Analytics (no cookies) for overall traffic statistics. Full text: **[Privacy Policy](./privacy.html)** (EN / UK / PL).
 
 **Privacy mode** (Settings → Data & privacy, or the menu switch) hides personal data on screen (vacations, overtime, notes, custom shifts) and shows only the official factory schedule. This is independent of Google login.
 

@@ -6,6 +6,8 @@ Aplikacja PWA do zarządzania grafikami zmian dla 4 brygad pracujących w system
 
 **Demo:** [https://planzmian.pages.dev/](https://planzmian.pages.dev/)
 
+**Aplikacja Android:** [PlanZmian-Android](https://github.com/servitantgit/PlanZmian-Android) — natywny klient, czyta ten sam publiczny grafik z `/api/schedule`.
+
 ![Status](https://img.shields.io/badge/status-production-brightgreen)
 ![Tests](https://github.com/servitantgit/PlanZmian/actions/workflows/test.yml/badge.svg)
 ![PWA](https://img.shields.io/badge/PWA-ready-blue)
@@ -123,7 +125,7 @@ Funkcja **🔗 Udostępnij widok** w bocznym menu tworzy link do dokładnie tego
 - **i18n**: własny prosty system tłumaczeń w `js/i18n/` (3 języki, bez zależności zewnętrznych)
 - **PWA**: Service Worker + Web App Manifest
 - **Google Drive API** (OAuth 2.0)
-- **Hosting**: GitHub Pages
+- **Hosting**: Cloudflare Pages (Pages Functions + D1); GitHub Pages serwuje tylko legacy redirect stub w `docs/`
 - **CI/CD**: GitHub Actions (auto-versioning cache SW przy każdym pushu)
 
 ### Wymagania
@@ -283,7 +285,7 @@ Wszystkie ustawienia synchronizacji znajdują się w jednym miejscu: **⚙ Opcje
 
 ## 🔒 Prywatność
 
-Wszystkie dane są przechowywane lokalnie w przeglądarce użytkownika. Aplikacja nie zbiera analityki i nie wysyła danych na nasze serwery. Pełny tekst: **[Polityka prywatności](./privacy.html)** (PL / EN / UK).
+Dane osobiste są przechowywane lokalnie w przeglądarce użytkownika i nie są wysyłane na nasze serwery. Strona używa Umami Analytics (bez cookies) do ogólnych statystyk odwiedzin. Pełny tekst: **[Polityka prywatności](./privacy.html)** (PL / EN / UK).
 
 **Tryb prywatności** (Ustawienia → Dane i prywatność lub przełącznik w menu) ukrywa dane osobiste na ekranie (urlopy, nadgodziny, notatki, własne zmiany) i pokazuje tylko oficjalny grafik fabryczny. Jest niezależny od logowania do Google.
 

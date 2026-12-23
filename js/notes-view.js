@@ -254,10 +254,12 @@
 
   function buildNoteRow(note) {
     const dateLabel = formatNoteDate(note);
-    const brigadeChip = `<span class="note-list-brigade b-${note.brigade}">${note.brigade}</span>`;
+    const safeBrigade = ['A', 'B', 'C', 'D'].includes(note.brigade) ? note.brigade : '?';
+    const brigadeChip = `<span class="note-list-brigade b-${safeBrigade}">${safeBrigade}</span>`;
     const shiftLabel = shiftChipText(note.shift);
     const shiftChip = `<span class="${shiftChipClass(note.shift)}">${escapeHtml(shiftLabel)}</span>`;
-    const tagChip = `<span class="note-list-tag tag-${note.tag || 'free'}">${tagIcon(note.tag)}</span>`;
+    const safeTag = ['before', 'after'].includes(note.tag) ? note.tag : 'free';
+    const tagChip = `<span class="note-list-tag tag-${safeTag}">${tagIcon(note.tag)}</span>`;
 
     const textHtml =
       note.text.trim() === ''

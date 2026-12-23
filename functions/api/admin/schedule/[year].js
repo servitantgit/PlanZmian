@@ -38,7 +38,7 @@ export async function onRequestPut(context) {
   if (admin instanceof Response) return admin;
   const adminEmail = admin.email;
 
-  if (!env.DB || typeof env.DB.prepare !== 'function') {
+  if (!env.DB || typeof env.DB.prepare !== 'function' || typeof env.DB.batch !== 'function') {
     return unavailable();
   }
 
@@ -94,45 +94,62 @@ export async function onRequestPut(context) {
   const now = new Date().toISOString();
 
   try {
-    const current = await env.DB.prepare(
-      'SELECT revision FROM schedule_years WHERE schedule_id = ? AND year = ?'
-    )
-      .bind(SCHEDULE_ID, year)
-      .first();
+    const newRevision = expected + 1;
 
-    const currentRevision = current ? Number(current.revision) || 0 : 0;
-    if (currentRevision !== expected) {
-      return jsonResponse(409, {
-        error: 'revision_conflict',
-        currentRevision,
-      });
-    }
+    // Atomic optimistic locking: the revision check lives INSIDE the write
+    // statement, so two concurrent PUTs cannot both pass. The year write and
+    // the history row go in one D1 batch (single transaction); the history
+    // insert is guarded by changes() so it only lands when the conditional
+    // write actually changed the year row.
+    const writeYear =
+      expected === 0
+        ? env.DB.prepare(
+            `INSERT INTO schedule_years
+               (schedule_id, year, data_json, hours_json, revision, updated_at, updated_by)
+             SELECT ?, ?, ?, ?, ?, ?, ?
+             WHERE NOT EXISTS (
+               SELECT 1 FROM schedule_years WHERE schedule_id = ? AND year = ?
+             )`
+          ).bind(
+            SCHEDULE_ID,
+            year,
+            dataJson,
+            hoursJson,
+            newRevision,
+            now,
+            adminEmail,
+            SCHEDULE_ID,
+            year
+          )
+        : env.DB.prepare(
+            `UPDATE schedule_years
+             SET data_json = ?, hours_json = ?, revision = ?, updated_at = ?, updated_by = ?
+             WHERE schedule_id = ? AND year = ? AND revision = ?`
+          ).bind(dataJson, hoursJson, newRevision, now, adminEmail, SCHEDULE_ID, year, expected);
 
-    const newRevision = currentRevision + 1;
-
-    // Upsert year
-    await env.DB.prepare(
-      `INSERT INTO schedule_years
-         (schedule_id, year, data_json, hours_json, revision, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(schedule_id, year) DO UPDATE SET
-         data_json = excluded.data_json,
-         hours_json = excluded.hours_json,
-         revision = excluded.revision,
-         updated_at = excluded.updated_at,
-         updated_by = excluded.updated_by`
-    )
-      .bind(SCHEDULE_ID, year, dataJson, hoursJson, newRevision, now, adminEmail)
-      .run();
-
-    // History row (Phase 3 UI later; schema already exists)
-    await env.DB.prepare(
+    const writeHistory = env.DB.prepare(
       `INSERT INTO schedule_history
          (schedule_id, year, revision, data_json, hours_json, saved_at, saved_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(SCHEDULE_ID, year, newRevision, dataJson, hoursJson, now, adminEmail)
-      .run();
+       SELECT ?, ?, ?, ?, ?, ?, ?
+       WHERE changes() = 1`
+    ).bind(SCHEDULE_ID, year, newRevision, dataJson, hoursJson, now, adminEmail);
+
+    const results = await env.DB.batch([writeYear, writeHistory]);
+    const changed = results && results[0] && results[0].meta ? Number(results[0].meta.changes) : 0;
+
+    if (changed !== 1) {
+      // Lost the race (or the year state differs from expectedRevision).
+      // Read the current revision only to report it; nothing was written.
+      const current = await env.DB.prepare(
+        'SELECT revision FROM schedule_years WHERE schedule_id = ? AND year = ?'
+      )
+        .bind(SCHEDULE_ID, year)
+        .first();
+      return jsonResponse(409, {
+        error: 'revision_conflict',
+        currentRevision: current ? Number(current.revision) || 0 : 0,
+      });
+    }
 
     return jsonResponse(200, {
       year,

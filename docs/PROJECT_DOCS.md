@@ -118,15 +118,17 @@ served by Pages Functions on the same origin as the PWA
 (`planzmian.pages.dev`). Spec: `docs/ADMIN_BACKEND_SPEC.md`.
 Personal data and Google Drive sync are unchanged.
 
-**Status (2026-09-29):** Phase 1 (read) + Phase 1.5 (seed) + Phase 2
+**Status (2026-12-23):** Phase 1 (read) + Phase 1.5 (seed) + Phase 2
 (admin Publish) are **implemented and deployed**. Phase 3 (history UI /
-rollback API) is not built yet; `schedule_history` rows are already written
-on each Publish.
+rollback API) is not built yet; a `schedule_history` row for the new revision
+is written atomically on each successful Publish (see write path).
 
 #### Read path (all users)
 
 - Binding: Cloudflare Pages → D1 database, binding name **`DB`**
-  (no `wrangler.toml` in the repo).
+  (no `wrangler.toml` in the repo — bindings/secrets are dashboard-managed
+  and a Pages `wrangler.toml` can override dashboard configuration; see
+  `docs/AGENT.md` §7.1a).
 - `migrations/0001_init.sql` — tables `schedule_years`, `schedule_history`
   (`schedule_id` always `'gillette'`). Applied manually in the D1 console.
 - `functions/api/schedule.js` — `GET /api/schedule` (public, no auth):
@@ -136,15 +138,16 @@ on each Publish.
     (weak `W/` ETags may still return 200 — non-blocking);
   - empty DB → `200 { years: {} }`; missing `env.DB` / DB error →
     `503 { error: 'unavailable' }` with no details leaked.
-- `js/schedules/remote.js` — classic script after `gillette/2026.js`,
-  before `core.js`:
+- `js/schedules/remote.js` — classic script after the static
+  `gillette/2026.js` and `gillette/2027.js` fallbacks, before `core.js`:
   - sync apply of `localStorage['planzmian_remote_schedule_v1']` at load;
   - async `fetch('/api/schedule')` → `registerYearData` **in place**;
   - validation: months 1–12, brigades A/B/C/D, values `''|R|P|N` only;
   - re-check on `visibilitychange` (≤1/60s) and `online`.
 - `sw.js` — `/api/*` is never cache-first; `/api/admin/*` never cached.
-- Static `js/schedules/gillette/2026.js` remains the **offline / empty-DB
-  fallback** only. Priority: D1 (and its localStorage cache) > static file.
+- Static `js/schedules/gillette/2026.js` and `2027.js` remain the
+  **offline / empty-DB fallbacks** only. Priority: D1 (and its localStorage
+  cache) > static files.
 
 #### Write path (admins only) — Phase 2
 
@@ -157,9 +160,15 @@ on each Publish.
 - `functions/_lib/validate.mjs` — pure validator (year, data, hours);
   hours are **not** recomputed on the server.
 - `functions/api/admin/schedule/[year].js` — `PUT /api/admin/schedule/:year`:
-  body `{ data, hours, expectedRevision }`; `409 revision_conflict` on
-  mismatch; upsert `schedule_years` + insert `schedule_history`;
-  success `200 { year, revision, updatedAt }`.
+  body `{ data, hours, expectedRevision }`. Optimistic locking is atomic:
+  the revision check is inside the conditional `UPDATE` (or
+  `INSERT ... WHERE NOT EXISTS` for a new year), and the year plus a
+  `schedule_history` row for the new revision are written in one D1 batch
+  (history guarded by `changes() = 1`). A stale/concurrent PUT writes
+  nothing and returns `409 revision_conflict` with `currentRevision`;
+  success is `200 { year, revision, updatedAt }`. Not yet implemented:
+  pruning history to 30 rows/year and preserving the seed row before the
+  first Publish — Phase 3 must decide/close both before rollback ships.
 - Client: `publishFactoryScheduleYear(year)` in `js/admin-center.js`
   via `adminApiFetch` (Google Bearer, not `driveFetch`). Publish controls:
   - **📤** on the factory editor bar (while painting);
