@@ -1364,7 +1364,7 @@ async function uploadToDriveLocked(force = false, options = {}) {
       if (interactive) showToast('success', `☁️ ${t('driveSaved')}`);
       return true;
     }
-    if (decision.action === 'confirm') {
+    if (decision.action === 'confirm' && !options.resolvedConflict) {
       if (!interactive) {
         // Background upload never overwrites a Drive copy that moved
         // since this device last synced, and never throws a modal from
@@ -1385,7 +1385,9 @@ async function uploadToDriveLocked(force = false, options = {}) {
 
   // Pre-upload regression check: significantly fewer local entries than the
   // Drive copy needs its own explicit confirmation.
-  const regression = await detectUploadRegression(remotePayload);
+  const regression = options.resolvedConflict
+    ? null
+    : await detectUploadRegression(remotePayload);
   if (regression) {
     if (!interactive) return false;
     const confirmed = await showUploadRegressionWarning(regression);
@@ -1829,6 +1831,8 @@ function updateMenuSyncStatus() {
     if (showWarn && warnText) {
       if (staleOnly) {
         warnText.textContent = tr('driveCardStaleWarn', null, 'Could not verify — tap to reconnect');
+      } else if (unsynced && remoteNewer) {
+        warnText.textContent = tr('syncStatusConflict', null, 'Local and Drive both changed — sync needed');
       } else {
         const n = Math.max(1, count);
         warnText.textContent = tr('driveSyncUnsyncedShort', { count: n }, `${n} unsynced changes`);
@@ -2270,6 +2274,123 @@ async function syncWithDrive() {
   }
 }
 
+/* === SYNC CONFLICT RESOLUTION ===
+   The toast says "check Drive menu" — so the Drive menu must contain the
+   decision, not just Upload/Download buttons whose consequences the user
+   has to guess. Three explicit choices: merge both copies, keep this
+   device (Drive copy rotates into backups), take Drive (local copy is
+   rotated into backups first). */
+function applyMergedSyncPayload(merged) {
+  const errors = [];
+  const replaceObject = (target, source, save, name) => {
+    if (!target || typeof target !== 'object') return;
+    try {
+      Object.keys(target).forEach((k) => delete target[k]);
+      Object.assign(target, source || {});
+      if (typeof save === 'function') save(target);
+    } catch (e) {
+      console.error('[SYNC] merge apply', name, e);
+      errors.push(name);
+    }
+  };
+  try {
+    if (typeof customSchedule !== 'undefined') {
+      const rebuilt = buildCustomScheduleFromShiftOverrides(
+        merged.shiftOverrides || {},
+        factorySchedule
+      );
+      Object.keys(customSchedule).forEach((k) => delete customSchedule[k]);
+      Object.assign(customSchedule, rebuilt);
+      saveCustomSchedule(customSchedule);
+    }
+  } catch (e) {
+    console.error('[SYNC] merge apply customSchedule', e);
+    errors.push('customSchedule');
+  }
+  if (typeof factoryDrafts !== 'undefined') {
+    replaceObject(factoryDrafts, merged.factoryDrafts, saveFactoryDrafts, 'factoryDrafts');
+  }
+  if (typeof urlops !== 'undefined') replaceObject(urlops, merged.urlops, saveUrlops, 'urlops');
+  if (typeof overtimes !== 'undefined') {
+    replaceObject(overtimes, merged.overtimes, saveOvertimes, 'overtimes');
+  }
+  if (typeof notes !== 'undefined') replaceObject(notes, merged.notes, saveNotes, 'notes');
+  try {
+    if (typeof prefs !== 'undefined' && merged.prefs) {
+      Object.assign(prefs, merged.prefs);
+      savePrefs(prefs);
+      if (typeof applyPersonalization === 'function') applyPersonalization();
+    }
+  } catch (e) {
+    console.error('[SYNC] merge apply prefs', e);
+    errors.push('prefs');
+  }
+  if (typeof refreshViews === 'function') {
+    try { refreshViews(); } catch (_) {}
+  }
+  return errors;
+}
+
+async function resolveSyncConflict(action) {
+  if (action === 'merge') {
+    const remoteResult = await fetchDriveRemotePayloadResult();
+    if (remoteResult.status !== 'ok' || !remoteResult.payload) {
+      showToast('error', `☁️ ${t('driveConflictMergeError')}`);
+      return false;
+    }
+    if (
+      typeof validateDrivePayload === 'function' &&
+      !validateDrivePayload(remoteResult.payload).ok
+    ) {
+      showToast('error', `☁️ ${t('driveInvalidDataFormat')}`);
+      return false;
+    }
+    const merged = mergeSyncPayloads(buildLocalSyncPayload(), remoteResult.payload);
+    const errors = applyMergedSyncPayload(merged);
+    if (errors.length) {
+      showToast('warn', `☁️ ${t('driveDownloadedWithErrors')}: ` + errors.join(', '));
+      return false;
+    }
+    const ok = await uploadToDrive(true, { resolvedConflict: true });
+    if (ok) {
+      window._syncConflictWarned = false;
+      showToast('success', `☁️ ${t('driveConflictMerged')}`);
+    }
+    return ok;
+  }
+  if (action === 'mine') {
+    const confirmed = await showUploadConflictWarning();
+    if (!confirmed) return false;
+    const ok = await uploadToDrive(true, { resolvedConflict: true });
+    if (ok) window._syncConflictWarned = false;
+    return ok;
+  }
+  if (action === 'theirs') {
+    const confirmed = await new Promise((resolve) => {
+      showModal({
+        title: `☁️ ${t('driveDownloadConfirmTitle')}`,
+        body: '<p>' + t('driveDownloadConfirmBody') + '</p>',
+        buttons: [
+          { text: t('cancel'), class: 'secondary', onClick: () => resolve(false) },
+          { text: t('download'), class: 'primary', onClick: () => resolve(true) },
+        ],
+      });
+    });
+    if (!confirmed) return false;
+    // Local copy goes to the rolling backups before Drive overwrites it.
+    try {
+      await rotateBackups(JSON.stringify(buildLocalSyncPayload()));
+    } catch (e) {
+      console.warn('[sync]', 'local backup before download failed', e);
+    }
+    const ok = await downloadFromDrive(false);
+    if (ok) window._syncConflictWarned = false;
+    return ok;
+  }
+  return false;
+}
+window.resolveSyncConflict = resolveSyncConflict;
+
 /* === DRIVE SYNC OPTIONS PANEL ===
    Full-screen app-panel that consolidates: sync mode toggle (auto/manual),
    local-vs-remote diff table, and Upload/Download actions. Single entry
@@ -2298,6 +2419,7 @@ async function openDriveSyncOptionsPanel() {
 
   const html = `
     <div class="drive-sync-options-panel">
+      <div class="dso-conflict" data-dso-conflict style="display:none;"></div>
       <div class="dso-section">
         <div class="dso-section-title">${tr('driveSyncOptionsSection', null, 'Sync mode')}</div>
         <div class="dso-mode-list">
@@ -2409,6 +2531,39 @@ function renderDriveSyncOptionsDiff(container, localStats, remoteStats, state) {
   `;
 }
 
+/* Conflict block: shown only when both copies genuinely diverged.
+   Each choice states its consequence in plain language. */
+function renderDriveConflict(container) {
+  if (!container) return;
+  const tr = (key, params, fallback) => (typeof t === 'function' ? t(key, params) : fallback);
+  container.style.display = '';
+  container.innerHTML = `
+    <div class="dso-conflict-title">⚠️ ${tr('driveConflictTitle', null, 'Sync conflict')}</div>
+    <p class="dso-conflict-body">${tr('driveConflictBody', null, 'This device and Drive both changed since the last sync. Choose what to do — nothing is overwritten until you decide.')}</p>
+    <div class="dso-conflict-actions">
+      <button type="button" class="modal-btn primary" data-dso-conflict-action="merge">
+        ${tr('driveConflictMerge', null, 'Merge both copies')}
+      </button>
+      <div class="dso-conflict-desc">${tr('driveConflictMergeDesc', null, 'Notes, vacations and overtime from both devices are kept. Recommended.')}</div>
+      <button type="button" class="modal-btn secondary" data-dso-conflict-action="mine">
+        ${tr('driveConflictMine', null, 'Keep this device')}
+      </button>
+      <div class="dso-conflict-desc">${tr('driveConflictMineDesc', null, 'Drive copy is replaced by this device. The old Drive copy goes to backups.')}</div>
+      <button type="button" class="modal-btn secondary" data-dso-conflict-action="theirs">
+        ${tr('driveConflictTheirs', null, 'Take Drive copy')}
+      </button>
+      <div class="dso-conflict-desc">${tr('driveConflictTheirsDesc', null, 'This device is replaced by Drive. The local copy goes to backups first.')}</div>
+    </div>
+  `;
+  container.querySelectorAll('[data-dso-conflict-action]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const action = btn.getAttribute('data-dso-conflict-action');
+      if (typeof closeAppPanel === 'function') closeAppPanel();
+      resolveSyncConflict(action);
+    });
+  });
+}
+
 /* Wires up the panel: mode radios, action buttons, and kicks off the
    async remote diff fetch. Called from openAppPanel onMount. */
 function bindDriveSyncOptionsPanel(body) {
@@ -2477,6 +2632,22 @@ function bindDriveSyncOptionsPanel(body) {
         return;
       }
       const remoteStats = countSyncPayloadStats(remote);
+      // Conflict state must be visible here, where the toast sends the
+      // user — counts alone can look identical when both devices added
+      // notes on different days.
+      if (typeof detectSyncConflict === 'function' && typeof getSyncFingerprint === 'function') {
+        const meta = typeof getSyncMeta === 'function' ? getSyncMeta() : {};
+        const conflict = detectSyncConflict({
+          localFingerprint: getSyncFingerprint(),
+          remoteFingerprint: getSyncFingerprint(remote),
+          syncedFingerprint: meta.syncedFingerprint || '',
+          hasLocalChanges:
+            typeof hasUnsyncedChanges === 'function' && hasUnsyncedChanges(),
+        });
+        if (conflict) {
+          renderDriveConflict(body.querySelector('[data-dso-conflict]'));
+        }
+      }
       // Reconcile: if remote is byte-identical, mark synced (same logic as old modal)
       if (typeof reconcileSyncedFingerprint === 'function' && reconcileSyncedFingerprint(remote)) {
         gDriveRemoteNewer = false;

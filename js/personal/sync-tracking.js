@@ -771,6 +771,197 @@ function formatLastSyncDateTime() {
   }
 }
 
+/**
+ * Pure conflict detection for the Sync options panel. A conflict is not
+ * "counts differ": notes added on different days on two devices keep the
+ * counts equal while the content diverges. Fingerprints decide.
+ */
+function detectSyncConflict(input) {
+  const opts = input && typeof input === 'object' ? input : {};
+  const local = opts.localFingerprint || '';
+  const remote = opts.remoteFingerprint || '';
+  const synced = opts.syncedFingerprint || '';
+  if (!remote || local === remote) return false;
+  if (synced && remote === synced) return false;
+  return opts.hasLocalChanges === true || !synced || local !== synced;
+}
+
+function cloneSyncValue(value) {
+  if (value === undefined) return undefined;
+  return JSON.parse(JSON.stringify(value));
+}
+
+function isSyncPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/* Notes: union per day. Same id + same content dedupes; same id with
+   different content keeps BOTH (remote copy gets a fresh id) — merging
+   must never silently drop a note. Without a common base a note deleted
+   on one device can reappear; that is the safe direction. */
+function mergeSyncNotes(localNotes, remoteNotes) {
+  const local = isSyncPlainObject(localNotes) ? localNotes : {};
+  const remote = isSyncPlainObject(remoteNotes) ? remoteNotes : {};
+  const merged = {};
+  const days = new Set([...Object.keys(local), ...Object.keys(remote)]);
+  days.forEach((day) => {
+    const result = [];
+    const seen = new Set();
+    const push = (entry, fromRemote) => {
+      if (!entry || typeof entry !== 'object') return;
+      const copy = cloneSyncValue(entry);
+      const signature = stableSyncSerialize({
+        tag: copy.tag || null,
+        text: copy.text || '',
+      });
+      if (seen.has(signature)) return;
+      seen.add(signature);
+      if (
+        fromRemote &&
+        copy.id &&
+        result.some((existing) => existing.id === copy.id)
+      ) {
+        copy.id = String(copy.id) + '-drive';
+      }
+      result.push(copy);
+    };
+    (Array.isArray(local[day]) ? local[day] : []).forEach((e) => push(e, false));
+    (Array.isArray(remote[day]) ? remote[day] : []).forEach((e) => push(e, true));
+    if (result.length) merged[day] = result;
+  });
+  return merged;
+}
+
+/* Vacations: union per brigade, exact duplicates dedupe. */
+function mergeSyncUrlops(localUrlops, remoteUrlops) {
+  const local = isSyncPlainObject(localUrlops) ? localUrlops : {};
+  const remote = isSyncPlainObject(remoteUrlops) ? remoteUrlops : {};
+  const merged = {};
+  const brigades = new Set([...Object.keys(local), ...Object.keys(remote)]);
+  brigades.forEach((brigade) => {
+    const result = [];
+    const seen = new Set();
+    [local[brigade], remote[brigade]].forEach((list) => {
+      (Array.isArray(list) ? list : []).forEach((entry) => {
+        const signature = stableSyncSerialize(entry);
+        if (seen.has(signature)) return;
+        seen.add(signature);
+        result.push(cloneSyncValue(entry));
+      });
+    });
+    if (result.length) merged[brigade] = result;
+  });
+  return merged;
+}
+
+/* Overtime: union per day, per position (przed/po/weekend). When both
+   devices recorded different hours for the same position, keep the
+   larger value — hours are money, dropping them silently is worse. */
+function mergeSyncOvertimes(localOvertimes, remoteOvertimes) {
+  const local = isSyncPlainObject(localOvertimes) ? localOvertimes : {};
+  const remote = isSyncPlainObject(remoteOvertimes) ? remoteOvertimes : {};
+  const merged = {};
+  const days = new Set([...Object.keys(local), ...Object.keys(remote)]);
+  days.forEach((day) => {
+    const a = isSyncPlainObject(local[day]) ? local[day] : {};
+    const b = isSyncPlainObject(remote[day]) ? remote[day] : {};
+    const entry = {};
+    new Set([...Object.keys(a), ...Object.keys(b)]).forEach((field) => {
+      const av = a[field];
+      const bv = b[field];
+      if (typeof av === 'number' && typeof bv === 'number') {
+        entry[field] = Math.max(av, bv);
+      } else if (av !== undefined && av !== null && av !== 0 && av !== '') {
+        entry[field] = cloneSyncValue(av);
+      } else if (bv !== undefined) {
+        entry[field] = cloneSyncValue(bv);
+      }
+    });
+    if (Object.keys(entry).length) merged[day] = entry;
+  });
+  return merged;
+}
+
+/* Keyed maps where one value must win (custom shift for a day, vacation
+   limit): union of keys, this device wins a direct clash. */
+function mergeSyncKeyedLocalWins(localMap, remoteMap) {
+  const merged = {};
+  if (isSyncPlainObject(remoteMap)) {
+    Object.keys(remoteMap).forEach((key) => {
+      merged[key] = cloneSyncValue(remoteMap[key]);
+    });
+  }
+  if (isSyncPlainObject(localMap)) {
+    Object.keys(localMap).forEach((key) => {
+      merged[key] = cloneSyncValue(localMap[key]);
+    });
+  }
+  return merged;
+}
+
+/* Factory drafts: nested year/month/brigade day arrays with null holes.
+   Deep-merge objects; in arrays a non-null local cell wins, otherwise
+   the remote cell fills the hole. */
+function mergeSyncDraftValue(localValue, remoteValue) {
+  if (Array.isArray(localValue) || Array.isArray(remoteValue)) {
+    const a = Array.isArray(localValue) ? localValue : [];
+    const b = Array.isArray(remoteValue) ? remoteValue : [];
+    const length = Math.max(a.length, b.length);
+    const result = [];
+    for (let i = 0; i < length; i++) {
+      result.push(
+        a[i] !== null && a[i] !== undefined
+          ? cloneSyncValue(a[i])
+          : cloneSyncValue(b[i] === undefined ? null : b[i])
+      );
+    }
+    return result;
+  }
+  if (isSyncPlainObject(localValue) || isSyncPlainObject(remoteValue)) {
+    const a = isSyncPlainObject(localValue) ? localValue : {};
+    const b = isSyncPlainObject(remoteValue) ? remoteValue : {};
+    const result = {};
+    new Set([...Object.keys(a), ...Object.keys(b)]).forEach((key) => {
+      result[key] = mergeSyncDraftValue(a[key], b[key]);
+    });
+    return result;
+  }
+  return localValue !== null && localValue !== undefined
+    ? cloneSyncValue(localValue)
+    : cloneSyncValue(remoteValue);
+}
+
+/**
+ * Merges two sync payloads into one that keeps both devices' data.
+ * Notes/vacations/overtime union; single-value clashes (custom shift,
+ * limits, prefs) resolve to this device. Pure: inputs are not mutated.
+ */
+function mergeSyncPayloads(localPayload, remotePayload) {
+  const local = isSyncPlainObject(localPayload) ? localPayload : {};
+  const remote = isSyncPlainObject(remotePayload) ? remotePayload : {};
+  const localPrefs = isSyncPlainObject(local.prefs) ? local.prefs : {};
+  const remotePrefs = isSyncPlainObject(remote.prefs) ? remote.prefs : {};
+  const vacationLimits = mergeSyncKeyedLocalWins(
+    local.vacationLimits || localPrefs.urlopLimits,
+    remote.vacationLimits || remotePrefs.urlopLimits
+  );
+  const prefs = Object.assign({}, cloneSyncValue(remotePrefs), cloneSyncValue(localPrefs));
+  prefs.urlopLimits = vacationLimits;
+  return {
+    version: 4,
+    prefs,
+    shiftOverrides: mergeSyncKeyedLocalWins(
+      getPersonalShiftOverrides(local),
+      getPersonalShiftOverrides(remote)
+    ),
+    factoryDrafts: mergeSyncDraftValue(local.factoryDrafts || {}, remote.factoryDrafts || {}),
+    urlops: mergeSyncUrlops(local.urlops, remote.urlops),
+    overtimes: mergeSyncOvertimes(local.overtimes, remote.overtimes),
+    notes: mergeSyncNotes(local.notes, remote.notes),
+    vacationLimits,
+  };
+}
+
 /* === EXPOSE TO GLOBAL SCOPE === */
 // Guarded so the module can also load under Node.js for isolated logic tests
 // (browsers always pass the check, so runtime exposure is unchanged).
@@ -787,6 +978,8 @@ if (typeof window !== 'undefined') {
   window.getSyncRevision = getSyncRevision;
   window.isRemoteAheadByRevision = isRemoteAheadByRevision;
   window.decideDriveUpload = decideDriveUpload;
+  window.detectSyncConflict = detectSyncConflict;
+  window.mergeSyncPayloads = mergeSyncPayloads;
   window.validateDrivePayload = validateDrivePayload;
   window.resetSyncMeta = resetSyncMeta;
   window.markRestoredAsUnsynced = markRestoredAsUnsynced;
@@ -808,6 +1001,8 @@ if (typeof module !== 'undefined' && module.exports) {
     stableSyncSerialize,
     isRemoteAheadByRevision,
     decideDriveUpload,
+    detectSyncConflict,
+    mergeSyncPayloads,
     validateDrivePayload,
     getSyncMeta,
     setSyncMeta,

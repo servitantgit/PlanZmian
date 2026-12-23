@@ -809,6 +809,16 @@ window.translations.uk = {
   driveSyncColumnRemote: 'Drive',
   driveSyncColumnDiff: 'Різниця',
   driveSyncUnsyncedShort: '{count} незсинхронізованих змін',
+  driveConflictTitle: 'Конфлікт синхронізації',
+  driveConflictBody: 'Цей пристрій і Drive обидва змінились від останньої синхронізації. Виберіть, що робити, — нічого не перезапишеться, поки не вирішите.',
+  driveConflictMerge: 'Об’єднати обидві копії',
+  driveConflictMergeDesc: 'Нотатки, відпустки й надгодини з обох пристроїв збережуться. Рекомендовано.',
+  driveConflictMine: 'Лишити цей пристрій',
+  driveConflictMineDesc: 'Копія на Drive заміниться цим пристроєм. Стара копія Drive піде в резервні копії.',
+  driveConflictTheirs: 'Взяти копію з Drive',
+  driveConflictTheirsDesc: 'Цей пристрій заміниться копією з Drive. Локальна копія спочатку піде в резервні копії.',
+  driveConflictMerged: 'Копії об’єднано й надіслано на Drive',
+  driveConflictMergeError: 'Не вдалося прочитати копію Drive для об’єднання',
 
   // === SHARE AND EXPORT ===
   shareCenterTitle: 'Поширення',
