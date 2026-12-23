@@ -297,8 +297,10 @@ function safeSetItem(key, value) {
  */
 function persistObject(key, obj, markSync) {
   let value = obj;
+  let storedRawBefore = null;
   try {
     const storedRaw = localStorage.getItem(key);
+    storedRawBefore = storedRaw;
     if (
       storedRaw !== null &&
       key in lastPersistedRaw &&
@@ -317,7 +319,19 @@ function persistObject(key, obj, markSync) {
     console.warn('[core]', 'Multi-tab merge check failed for', key, e);
   }
   const raw = JSON.stringify(value);
-  if (!safeSetItem(key, raw)) return false;
+  if (!safeSetItem(key, raw)) {
+    // Quota / private mode: the change did not persist, so in-memory state
+    // must not pretend it did. Roll back to what is actually stored;
+    // otherwise the edit looks saved until reload and then vanishes, and a
+    // later successful save of another category could resurrect it silently.
+    try {
+      const persistedRaw = storedRawBefore !== null ? storedRawBefore : lastPersistedRaw[key];
+      replaceObjectInPlace(obj, persistedRaw ? JSON.parse(persistedRaw) : {});
+    } catch (e) {
+      console.warn('[core]', 'Rollback after failed write failed for', key, e);
+    }
+    return false;
+  }
   lastPersistedRaw[key] = raw;
   if (markSync && typeof updateLastModified === 'function') updateLastModified();
   return true;
@@ -1050,11 +1064,16 @@ function migrateUnifiedNotes() {
     Object.assign(notes, result.notes);
     Object.keys(overtimes).forEach((k) => delete overtimes[k]);
     Object.assign(overtimes, result.overtimes);
-    saveNotes(notes);
-    saveOvertimes(overtimes);
+    if (!saveNotes(notes) || !saveOvertimes(overtimes)) {
+      // Not persisted (quota): leave the flag unset so the migration
+      // retries on next load instead of being marked done over old data.
+      console.warn('[migration] Unified notes not persisted; will retry.');
+      return;
+    }
     console.log('[migration] Unified notes into a single per-day list.');
   } catch (error) {
     console.error('[migration] migrateUnifiedNotes failed:', error);
+    return;
   }
   prefs.notesUnifiedMigratedV1 = true;
   savePrefs(prefs);
@@ -1199,11 +1218,15 @@ function cleanupCustomScheduleMirrors() {
 
     Object.keys(customSchedule).forEach((key) => delete customSchedule[key]);
     Object.assign(customSchedule, cleanCustom);
-    saveCustomSchedule(customSchedule);
+    if (!saveCustomSchedule(customSchedule)) {
+      console.warn('[migration] Custom schedule cleanup not persisted; will retry.');
+      return;
+    }
 
     console.log('[migration] Cleaned customSchedule mirrors. Real overrides:', Object.keys(realOverrides).length);
   } catch (error) {
     console.error('[migration] cleanupCustomScheduleMirrors failed:', error);
+    return;
   }
 
   prefs.personalDataMigratedV5 = true;
