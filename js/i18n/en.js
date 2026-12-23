@@ -473,6 +473,7 @@ window.translations.en = {
   menuSectionSettings: 'Settings',
   menuSettings: 'Settings',
   settingsTitle: '⚙️ Settings',
+  storageFull: 'Storage full — changes may not persist',
   settingsColors: 'Cell colors',
   settingsColorsDesc: 'Morning, afternoon, night, vacation',
   settingsSkin: 'Cell skin',
