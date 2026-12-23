@@ -1,6 +1,7 @@
 /* ================================================================
    Tests for Pages Functions: admin auth, schedule validation,
-   atomic admin PUT (conditional write + history in one batch).
+   atomic admin PUT (seed copy + conditional write + history +
+   prune to 30, all in one batch).
    ================================================================ */
 
 'use strict';
@@ -72,11 +73,13 @@ function validTokeninfo(overrides) {
 }
 
 /* Fake D1: simulates the conditional-write semantics the handler relies on.
-   rows: Map year -> { revision, data_json, hours_json }
-   history: array of inserted history binds */
-function makeFakeDb(initialRows) {
+   rows: Map year -> { revision, data_json, hours_json, updated_at, updated_by }
+   history: array of history rows { id, schedule_id, year, revision,
+   data_json, hours_json, saved_at, saved_by }, in insertion order */
+function makeFakeDb(initialRows, initialHistory) {
   const rows = new Map(Object.entries(initialRows || {}).map(([y, r]) => [Number(y), { ...r }]));
-  const history = [];
+  let nextHistoryId = 1;
+  const history = (initialHistory || []).map((h) => ({ id: nextHistoryId++, ...h }));
   const calls = { batch: 0, statements: [] };
 
   function prepare(sql) {
@@ -96,13 +99,39 @@ function makeFakeDb(initialRows) {
     for (const stmt of statements) {
       const sql = stmt.sql.replace(/\s+/g, ' ');
       let changes = 0;
-      if (sql.includes('INSERT INTO schedule_years')) {
+      if (sql.includes('INSERT INTO schedule_history') && sql.includes('FROM schedule_years')) {
+        // Preserve-seed copy: only the seed row at exactly expectedRevision,
+        // and only when that revision has no history row yet.
+        const year = stmt.params[1];
+        const expected = stmt.params[2];
+        const row = rows.get(year);
+        if (
+          row &&
+          row.revision === expected &&
+          row.updated_by === 'seed' &&
+          !history.some((h) => h.year === year && h.revision === row.revision)
+        ) {
+          history.push({
+            id: nextHistoryId++,
+            schedule_id: stmt.params[0],
+            year,
+            revision: row.revision,
+            data_json: row.data_json,
+            hours_json: row.hours_json,
+            saved_at: row.updated_at,
+            saved_by: row.updated_by,
+          });
+          changes = 1;
+        }
+      } else if (sql.includes('INSERT INTO schedule_years')) {
         const year = stmt.params[1];
         if (!rows.has(year)) {
           rows.set(year, {
             revision: stmt.params[4],
             data_json: stmt.params[2],
             hours_json: stmt.params[3],
+            updated_at: stmt.params[5],
+            updated_by: stmt.params[6],
           });
           changes = 1;
         }
@@ -114,12 +143,42 @@ function makeFakeDb(initialRows) {
           row.revision = stmt.params[2];
           row.data_json = stmt.params[0];
           row.hours_json = stmt.params[1];
+          row.updated_at = stmt.params[3];
+          row.updated_by = stmt.params[4];
           changes = 1;
         }
       } else if (sql.includes('INSERT INTO schedule_history')) {
         if (sql.includes('changes() = 1') && lastChanges === 1) {
-          history.push(stmt.params);
+          history.push({
+            id: nextHistoryId++,
+            schedule_id: stmt.params[0],
+            year: stmt.params[1],
+            revision: stmt.params[2],
+            data_json: stmt.params[3],
+            hours_json: stmt.params[4],
+            saved_at: stmt.params[5],
+            saved_by: stmt.params[6],
+          });
           changes = 1;
+        }
+      } else if (sql.includes('DELETE FROM schedule_history')) {
+        // Prune: guarded by changes() from the history insert, scoped to
+        // one schedule/year, keeps the latest 30 by revision (id breaks ties).
+        if (sql.includes('changes() = 1') && lastChanges === 1) {
+          const year = stmt.params[1];
+          const keepIds = new Set(
+            history
+              .filter((h) => h.schedule_id === stmt.params[0] && h.year === year)
+              .sort((a, b) => b.revision - a.revision || b.id - a.id)
+              .slice(0, 30)
+              .map((h) => h.id)
+          );
+          for (let i = history.length - 1; i >= 0; i--) {
+            if (history[i].year === year && !keepIds.has(history[i].id)) {
+              history.splice(i, 1);
+              changes += 1;
+            }
+          }
         }
       }
       lastChanges = changes;
@@ -279,7 +338,12 @@ test('PUT new year (expectedRevision 0) writes year + history in one batch', asy
   assert.strictEqual(body.revision, 1);
   assert.strictEqual(db.calls.batch, 1, 'exactly one batch');
   assert.strictEqual(db.rows.get(2027).revision, 1);
-  assert.strictEqual(db.history.length, 1);
+  // No pre-existing row, so no seed copy: only the new revision's history.
+  assert.deepStrictEqual(
+    db.history.map((h) => h.revision),
+    [1]
+  );
+  assert.strictEqual(db.history[0].saved_by, 'admin@example.com');
 });
 
 test('PUT existing year with matching revision updates atomically', async () => {
@@ -289,30 +353,182 @@ test('PUT existing year with matching revision updates atomically', async () => 
   assert.strictEqual((await res.json()).revision, 16);
   assert.strictEqual(db.rows.get(2027).revision, 16);
   assert.strictEqual(db.history.length, 1);
+  assert.strictEqual(db.calls.batch, 1, 'exactly one batch');
+  assert.strictEqual(db.calls.statements.length, 4, 'seed copy + write + history + prune');
   assert.ok(
-    db.calls.statements[0].includes('revision = ?'),
+    db.calls.statements[1].includes('UPDATE schedule_years') &&
+      db.calls.statements[1].includes('revision = ?'),
     'write must be conditional on revision'
+  );
+  assert.ok(
+    db.calls.statements[3].includes('DELETE FROM schedule_history'),
+    'prune runs in the same batch'
   );
 });
 
 test('PUT stale revision -> 409, nothing written, no history', async () => {
-  const db = makeFakeDb({ 2027: { revision: 15, data_json: '{"old":1}', hours_json: '{}' } });
+  // History is already over the prune limit: a stale PUT must not prune it,
+  // copy a seed row, or write anything else either.
+  const initialHistory = [];
+  for (let revision = 1; revision <= 35; revision++) {
+    initialHistory.push({
+      schedule_id: 'gillette',
+      year: 2027,
+      revision,
+      data_json: '{}',
+      hours_json: '{}',
+      saved_at: '2026-01-01T00:00:00.000Z',
+      saved_by: 'admin@example.com',
+    });
+  }
+  const db = makeFakeDb(
+    { 2027: { revision: 15, data_json: '{"old":1}', hours_json: '{}' } },
+    initialHistory
+  );
   const res = await putYear(db, { data: makeData(2027), hours: makeHours(), expectedRevision: 14 });
   assert.strictEqual(res.status, 409);
   const body = await res.json();
   assert.strictEqual(body.error, 'revision_conflict');
   assert.strictEqual(body.currentRevision, 15);
+  assert.strictEqual(db.rows.get(2027).revision, 15);
   assert.strictEqual(db.rows.get(2027).data_json, '{"old":1}');
-  assert.strictEqual(db.history.length, 0);
+  assert.deepStrictEqual(
+    db.history.map((h) => h.revision),
+    initialHistory.map((h) => h.revision),
+    'stale PUT writes nothing: no history insert, no prune'
+  );
 });
 
 test('PUT new year but row already exists -> 409 (concurrent create loses)', async () => {
-  const db = makeFakeDb({ 2027: { revision: 1, data_json: '{"winner":1}', hours_json: '{}' } });
+  const db = makeFakeDb({
+    2027: {
+      revision: 1,
+      data_json: '{"winner":1}',
+      hours_json: '{}',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_by: 'seed',
+    },
+  });
   const res = await putYear(db, { data: makeData(2027), hours: makeHours(), expectedRevision: 0 });
   assert.strictEqual(res.status, 409);
   assert.strictEqual((await res.json()).currentRevision, 1);
   assert.strictEqual(db.rows.get(2027).data_json, '{"winner":1}');
   assert.strictEqual(db.history.length, 0);
+});
+
+test('PUT first Publish preserves the seed row in history exactly once', async () => {
+  const db = makeFakeDb({
+    2027: {
+      revision: 1,
+      data_json: '{"seed":1}',
+      hours_json: '{"seedHours":1}',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_by: 'seed',
+    },
+  });
+  const first = await putYear(db, {
+    data: makeData(2027),
+    hours: makeHours(),
+    expectedRevision: 1,
+  });
+  assert.strictEqual(first.status, 200);
+  assert.strictEqual((await first.json()).revision, 2);
+  assert.deepStrictEqual(
+    db.history.map((h) => h.revision),
+    [1, 2],
+    'seed revision is copied to history before being overwritten'
+  );
+  assert.strictEqual(db.history[0].data_json, '{"seed":1}');
+  assert.strictEqual(db.history[0].hours_json, '{"seedHours":1}');
+  assert.strictEqual(db.history[0].saved_at, '2026-01-01T00:00:00.000Z');
+  assert.strictEqual(db.history[0].saved_by, 'seed');
+
+  const second = await putYear(db, {
+    data: makeData(2027),
+    hours: makeHours(),
+    expectedRevision: 2,
+  });
+  assert.strictEqual(second.status, 200);
+  assert.deepStrictEqual(
+    db.history.map((h) => h.revision),
+    [1, 2, 3],
+    'seed is not copied again on the next Publish'
+  );
+  assert.strictEqual(db.history.filter((h) => h.saved_by === 'seed').length, 1);
+});
+
+test('PUT does not duplicate a seed revision already in history', async () => {
+  const db = makeFakeDb(
+    {
+      2027: {
+        revision: 1,
+        data_json: '{"seed":1}',
+        hours_json: '{}',
+        updated_at: '2026-01-01T00:00:00.000Z',
+        updated_by: 'seed',
+      },
+    },
+    [
+      {
+        schedule_id: 'gillette',
+        year: 2027,
+        revision: 1,
+        data_json: '{"seed":1}',
+        hours_json: '{}',
+        saved_at: '2026-01-01T00:00:00.000Z',
+        saved_by: 'seed',
+      },
+    ]
+  );
+  const res = await putYear(db, { data: makeData(2027), hours: makeHours(), expectedRevision: 1 });
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(
+    db.history.map((h) => h.revision),
+    [1, 2]
+  );
+});
+
+test('PUT prunes history to the latest 30 revisions for that year only', async () => {
+  const initialHistory = [];
+  for (let revision = 1; revision <= 35; revision++) {
+    initialHistory.push({
+      schedule_id: 'gillette',
+      year: 2027,
+      revision,
+      data_json: '{}',
+      hours_json: '{}',
+      saved_at: '2026-01-01T00:00:00.000Z',
+      saved_by: 'admin@example.com',
+    });
+  }
+  for (let revision = 1; revision <= 3; revision++) {
+    initialHistory.push({
+      schedule_id: 'gillette',
+      year: 2026,
+      revision,
+      data_json: '{}',
+      hours_json: '{}',
+      saved_at: '2026-01-01T00:00:00.000Z',
+      saved_by: 'admin@example.com',
+    });
+  }
+  const db = makeFakeDb(
+    { 2027: { revision: 35, data_json: '{}', hours_json: '{}' } },
+    initialHistory
+  );
+  const res = await putYear(db, { data: makeData(2027), hours: makeHours(), expectedRevision: 35 });
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual((await res.json()).revision, 36);
+  assert.strictEqual(db.calls.batch, 1, 'prune happens in the same batch');
+  const kept2027 = db.history.filter((h) => h.year === 2027).map((h) => h.revision);
+  assert.strictEqual(kept2027.length, 30);
+  assert.strictEqual(Math.min(...kept2027), 7, 'oldest revisions are pruned');
+  assert.strictEqual(Math.max(...kept2027), 36, 'the new revision is kept');
+  assert.deepStrictEqual(
+    db.history.filter((h) => h.year === 2026).map((h) => h.revision),
+    [1, 2, 3],
+    'another year is not pruned'
+  );
 });
 
 test('PUT validation errors -> 400 before any write', async () => {
