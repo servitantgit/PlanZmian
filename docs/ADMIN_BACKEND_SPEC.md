@@ -7,7 +7,7 @@
 | 1 | `GET /api/schedule`, `remote.js`, D1 schema, SW bypass `/api/` | ✅ live |
 | 1.5 | Seed 2026 (`migrations/seed_2026.sql`) | ✅ live |
 | 2 | Auth + `PUT /api/admin/schedule/:year` + Publish у UI (editor bar + Admin Center) | ✅ live |
-| 3 | History list + Rollback UI/API | ❌ not started (`schedule_history` already filled on Publish) |
+| 3 | History list + Rollback UI/API | ✅ implemented (history metadata only; rollback = new revision) |
 
 Спека нижче лишається джерелом правил (auth, validation, revision). Де реалізація
 розходиться з ранніми формулюваннями «код НЕ написано» — керуйся таблицею статусу
@@ -112,7 +112,7 @@ CREATE INDEX idx_history_year ON schedule_history (schedule_id, year, revision D
 
 `schedule_id` поки завжди `'gillette'`.
 
-Правило запису (реалізовано 2026-12-23): перевірка ревізії — всередині умовного запису (`UPDATE ... WHERE revision = expectedRevision`; для нового року `INSERT ... SELECT ... WHERE NOT EXISTS`), а рік і рядок `schedule_history` **нової** ревізії пишуться одним `db.batch([...])`, history — тільки при `changes() = 1`. Застарілий/конкурентний PUT нічого не пише й отримує `409`. Відкритий борг фази 3: обрізання історії до останніх 30 ревізій на рік і збереження seed-рядка перед першим Publish досі не реалізовані; rollback не можна вважати готовим, доки це не закрито.
+Правило запису (реалізовано 2026-12-23): перевірка ревізії — всередині умовного запису (`UPDATE ... WHERE revision = expectedRevision`; для нового року `INSERT ... SELECT ... WHERE NOT EXISTS`), а рік і рядок `schedule_history` **нової** ревізії пишуться одним `db.batch([...])`, history — тільки при `changes() = 1`. Застарілий/конкурентний PUT нічого не пише й отримує `409`. Обрізання історії до останніх 30 ревізій на рік і збереження seed-рядка перед першим Publish реалізовані в тому самому batch (PR #4).
 
 ---
 
@@ -213,7 +213,7 @@ CREATE INDEX idx_history_year ON schedule_history (schedule_id, year, revision D
   6. `403 email_scope_required` → див. 7.4.
   7. `401`/`403 not_admin` → зрозуміле повідомлення (i18n), drafts не чіпати.
 - Drafts залишаються **чернеткою до Publish** (як зараз): рядок «публічний графік не змінено до публікації» лишається правдивим.
-- Додати «Історія» (список ревізій року + Rollback) — фаза 3, не блокує релізу.
+- «Історія публікацій» у вкладці Factory: список ревізій року + відновлення; відкат очищає локальну чернетку року після успіху.
 
 ### 7.3 Токен для запиту
 Брати актуальний токен існуючим шляхом із `sync.js` (той, що використовується для Drive). Якщо токен прострочений — використати існуючий механізм silent refresh; **не** писати паралельну логіку OAuth. Якщо існує функція типу `ensureDriveToken()` — використати її; назву знайти в `sync.js`, не вигадувати.

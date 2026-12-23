@@ -2,7 +2,7 @@
 
 **Status:** mandatory
 **Updated:** 2026-11-29
-**Project state (verified against `main`, 2026-11-29):** Cloudflare D1 is the public factory-schedule source of truth; public read and admin Publish (Phases 1, 1.5 and 2) are implemented. Static `gillette/YYYY.js` remains the offline / empty-DB fallback. Phase 3 history list and rollback UI/API are not implemented. Personal Google Drive sync remains client-side and separate.
+**Project state (verified against `main`, 2026-11-29):** Cloudflare D1 is the public factory-schedule source of truth; public read and admin Publish (Phases 1, 1.5 and 2) are implemented. Static `gillette/YYYY.js` remains the offline / empty-DB fallback. Phase 3 history list and rollback UI/API are implemented. Personal Google Drive sync remains client-side and separate.
 **Owner language:** Ukrainian
 **Primary UI language:** Polish
 
@@ -512,7 +512,7 @@ Public schedule data is git-tracked and visible to everyone. Do not modify `js/s
 
 On branch `main` the public factory schedule comes from Cloudflare D1.
 Phase 1 (public read) + Phase 1.5 (seed) + Phase 2 (admin Publish) are
-**live**; Phase 3 (history UI / rollback) is not built — `schedule_history`
+**live**; Phase 3 (history UI / rollback) is implemented — `schedule_history`
 rows are already written on every Publish. Spec: `docs/ADMIN_BACKEND_SPEC.md`;
 details in `docs/PROJECT_DOCS.md` §3.2.
 
@@ -568,7 +568,7 @@ details in `docs/PROJECT_DOCS.md` §3.2.
   drives the Admin Center UI only and must stay in sync with the Cloudflare
   `ADMIN_EMAILS` Secret that the server enforces; drift means a visible
   panel answering 403. A smoke check asserts the exact client list.
-- Phase 3 (history list + rollback UI/API) is out of scope until requested.
+- Phase 3: `GET /api/admin/schedule/:year/history` (metadata only, latest 30) and `POST /api/admin/schedule/:year/rollback` `{toRevision, expectedRevision}` in `functions/_lib/admin-schedule.js`; rollback creates a NEW revision copying the target's data/hours under the same atomic conditional-write + batch + prune rules, never rewrites history, stale expectedRevision → `409`, missing/pruned target → `404 revision_not_found`, nothing written in either case. UI: Admin Center → Factory tab → Publication history; rollback clears the local draft for that year on success (as Publish does), so a draft cannot silently overlay the restored schedule.
 - Failure policy: any network/parse error is silently ignored; the app must
   behave exactly as before (static `2026.js`/`2027.js` fallbacks + local cache).
 - Security headers: `_headers` carries the CSP (Umami + Google Identity/API

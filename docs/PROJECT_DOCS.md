@@ -119,9 +119,9 @@ served by Pages Functions on the same origin as the PWA
 Personal data and Google Drive sync are unchanged.
 
 **Status (2026-12-23):** Phase 1 (read) + Phase 1.5 (seed) + Phase 2
-(admin Publish) are **implemented and deployed**. Phase 3 (history UI /
-rollback API) is not built yet; a `schedule_history` row for the new revision
-is written atomically on each successful Publish (see write path).
+(admin Publish) + Phase 3 (history UI / rollback API) are **implemented**;
+a `schedule_history` row for the new revision is written atomically on
+each successful Publish and rollback (see write path).
 
 #### Read path (all users)
 
@@ -166,9 +166,18 @@ is written atomically on each successful Publish (see write path).
   `schedule_history` row for the new revision are written in one D1 batch
   (history guarded by `changes() = 1`). A stale/concurrent PUT writes
   nothing and returns `409 revision_conflict` with `currentRevision`;
-  success is `200 { year, revision, updatedAt }`. Not yet implemented:
-  pruning history to 30 rows/year and preserving the seed row before the
-  first Publish — Phase 3 must decide/close both before rollback ships.
+  success is `200 { year, revision, updatedAt }`. The same batch preserves
+  the seed row before the first Publish and prunes history to the latest
+  30 revisions per year.
+- Phase 3 (`functions/_lib/admin-schedule.js`):
+  `GET /api/admin/schedule/:year/history` returns metadata only
+  (`revision`, `savedAt`, `savedBy`, latest 30) plus `currentRevision`;
+  `POST /api/admin/schedule/:year/rollback` `{ toRevision, expectedRevision }`
+  creates a **new** revision copying the target's data/hours under the same
+  atomic rules — stale `expectedRevision` → `409`, missing/pruned target →
+  `404 revision_not_found`, nothing written either way. UI in Admin Center →
+  Factory tab → Publication history; Publish and rollback clear the local
+  draft for the year on success.
 - Client: `publishFactoryScheduleYear(year)` in `js/admin-center.js`
   via `adminApiFetch` (Google Bearer, not `driveFetch`). Publish controls:
   - **📤** on the factory editor bar (while painting);

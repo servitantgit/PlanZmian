@@ -99,16 +99,20 @@ function makeFakeDb(initialRows, initialHistory) {
     for (const stmt of statements) {
       const sql = stmt.sql.replace(/\s+/g, ' ');
       let changes = 0;
-      if (sql.includes('INSERT INTO schedule_history') && sql.includes('FROM schedule_years')) {
+      if (sql.includes('INSERT INTO schedule_history') && sql.includes('FROM schedule_years') && sql.includes("updated_by = 'seed'")) {
         // Preserve-seed copy: only the seed row at exactly expectedRevision,
         // and only when that revision has no history row yet.
         const year = stmt.params[1];
         const expected = stmt.params[2];
         const row = rows.get(year);
+        const targetOk =
+          stmt.params.length < 6 ||
+          history.some((h) => h.year === year && h.revision === stmt.params[5]);
         if (
           row &&
           row.revision === expected &&
           row.updated_by === 'seed' &&
+          targetOk &&
           !history.some((h) => h.year === year && h.revision === row.revision)
         ) {
           history.push({
@@ -120,6 +124,39 @@ function makeFakeDb(initialRows, initialHistory) {
             hours_json: row.hours_json,
             saved_at: row.updated_at,
             saved_by: row.updated_by,
+          });
+          changes = 1;
+        }
+      } else if (sql.includes('UPDATE schedule_years') && sql.includes('SELECT data_json FROM schedule_history')) {
+        // Rollback: copy target history revision into the year row, only
+        // when current revision == expected and the target exists.
+        const year = stmt.params[10];
+        const expected = stmt.params[11];
+        const toRevision = stmt.params[2];
+        const row = rows.get(year);
+        const target = [...history].reverse().find((h) => h.year === year && h.revision === toRevision);
+        if (row && row.revision === expected && target) {
+          row.data_json = target.data_json;
+          row.hours_json = target.hours_json;
+          row.revision = stmt.params[6];
+          row.updated_at = stmt.params[7];
+          row.updated_by = stmt.params[8];
+          changes = 1;
+        }
+      } else if (sql.includes('INSERT INTO schedule_history') && sql.includes('FROM schedule_years') && sql.includes('changes() = 1')) {
+        // Rollback history row for the new revision, copied from the year row.
+        const year = stmt.params[3];
+        const row = rows.get(year);
+        if (lastChanges === 1 && row && row.revision === stmt.params[4]) {
+          history.push({
+            id: nextHistoryId++,
+            schedule_id: stmt.params[2],
+            year,
+            revision: row.revision,
+            data_json: row.data_json,
+            hours_json: row.hours_json,
+            saved_at: stmt.params[0],
+            saved_by: stmt.params[1],
           });
           changes = 1;
         }
@@ -202,6 +239,13 @@ function makeFakeDb(initialRows, initialHistory) {
           const row = rows.get(params[1]);
           return row ? { revision: row.revision } : null;
         };
+        bound.all = async () => ({
+          results: history
+            .filter((h) => h.schedule_id === params[0] && h.year === params[1])
+            .sort((a, b) => b.revision - a.revision || b.id - a.id)
+            .slice(0, params[2])
+            .map((h) => ({ revision: h.revision, saved_at: h.saved_at, saved_by: h.saved_by })),
+        });
         return bound;
       };
       return stmt;
@@ -560,4 +604,118 @@ test('PUT without DB batch -> 503', async () => {
   } finally {
     restore();
   }
+});
+
+// ============================================================
+// Phase 3: history list + rollback
+// ============================================================
+
+function historyDb() {
+  return makeFakeDb(
+    {
+      2027: {
+        revision: 3,
+        data_json: '{"v":3}',
+        hours_json: '{"h":3}',
+        updated_at: '2026-03-01T00:00:00.000Z',
+        updated_by: 'admin@example.com',
+      },
+    },
+    [1, 2, 3].map((revision) => ({
+      schedule_id: 'gillette',
+      year: 2027,
+      revision,
+      data_json: `{"v":${revision}}`,
+      hours_json: `{"h":${revision}}`,
+      saved_at: `2026-0${revision}-01T00:00:00.000Z`,
+      saved_by: 'admin@example.com',
+    }))
+  );
+}
+
+async function adminCall(handler, db, method, body, tokenInfo) {
+  const restore = stubTokeninfo(tokenInfo || validTokeninfo());
+  try {
+    return await handler({
+      request: new Request('https://planzmian.pages.dev/api/admin/schedule/2027/x', {
+        method,
+        headers: { Authorization: `Bearer tok-${++tokenSeq}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env: { ...ENV_BASE, DB: db },
+      params: { year: '2027' },
+    });
+  } finally {
+    restore();
+  }
+}
+
+test('history: admin gets metadata only, newest first, with currentRevision', async () => {
+  const { handleHistory } = await import('../functions/_lib/admin-schedule.js');
+  const res = await adminCall(handleHistory, historyDb(), 'GET');
+  assert.strictEqual(res.status, 200);
+  const body = await res.json();
+  assert.strictEqual(body.currentRevision, 3);
+  assert.deepStrictEqual(body.history.map((h) => h.revision), [3, 2, 1]);
+  assert.ok(!JSON.stringify(body).includes('"v"'), 'schedule data must not leak into history list');
+});
+
+test('history/rollback: non-admin rejected before any write', async () => {
+  const { handleHistory, handleRollback } = await import('../functions/_lib/admin-schedule.js');
+  const db = historyDb();
+  const stranger = validTokeninfo({ email: 'stranger@example.com' });
+  assert.strictEqual((await adminCall(handleHistory, db, 'GET', undefined, stranger)).status, 403);
+  assert.strictEqual(
+    (await adminCall(handleRollback, db, 'POST', { toRevision: 1, expectedRevision: 3 }, stranger)).status,
+    403
+  );
+  assert.strictEqual(db.calls.batch, 0);
+});
+
+test('rollback: creates a NEW revision with target data, history kept', async () => {
+  const { handleRollback } = await import('../functions/_lib/admin-schedule.js');
+  const db = historyDb();
+  const res = await adminCall(handleRollback, db, 'POST', { toRevision: 1, expectedRevision: 3 });
+  assert.strictEqual(res.status, 200);
+  const body = await res.json();
+  assert.strictEqual(body.revision, 4);
+  assert.strictEqual(body.rolledBackTo, 1);
+  assert.strictEqual(db.rows.get(2027).data_json, '{"v":1}');
+  assert.strictEqual(db.rows.get(2027).revision, 4);
+  assert.deepStrictEqual(db.history.map((h) => h.revision), [1, 2, 3, 4]);
+  assert.strictEqual(db.history[3].data_json, '{"v":1}');
+});
+
+test('rollback: stale expectedRevision -> 409, nothing written', async () => {
+  const { handleRollback } = await import('../functions/_lib/admin-schedule.js');
+  const db = historyDb();
+  const res = await adminCall(handleRollback, db, 'POST', { toRevision: 1, expectedRevision: 2 });
+  assert.strictEqual(res.status, 409);
+  assert.strictEqual((await res.json()).currentRevision, 3);
+  assert.strictEqual(db.rows.get(2027).revision, 3);
+  assert.strictEqual(db.history.length, 3);
+});
+
+test('rollback: missing/pruned target -> 404, nothing written', async () => {
+  const { handleRollback } = await import('../functions/_lib/admin-schedule.js');
+  const db = historyDb();
+  db.history.splice(0, 1); // revision 1 pruned
+  const res = await adminCall(handleRollback, db, 'POST', { toRevision: 1, expectedRevision: 3 });
+  assert.strictEqual(res.status, 404);
+  assert.strictEqual(db.rows.get(2027).revision, 3);
+  assert.strictEqual(db.history.length, 2);
+});
+
+test('rollback: toRevision not older than expected -> 400 before write', async () => {
+  const { handleRollback } = await import('../functions/_lib/admin-schedule.js');
+  const db = historyDb();
+  for (const body of [
+    { toRevision: 3, expectedRevision: 3 },
+    { toRevision: 0, expectedRevision: 3 },
+    { toRevision: 1 },
+    {},
+  ]) {
+    assert.strictEqual((await adminCall(handleRollback, db, 'POST', body)).status, 400);
+  }
+  assert.strictEqual(db.calls.batch, 0);
 });

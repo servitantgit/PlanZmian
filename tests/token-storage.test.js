@@ -119,3 +119,25 @@ test('e-mail and granted scope remain in localStorage', () => {
   assert.ok(mark.includes("localStorage.setItem(DRIVE_SESSION_KEY, '1')"));
   assert.ok(mark.includes('DRIVE_SESSION_COOKIE'));
 });
+
+test('adminApiFetch reads the session token (Publish after token move)', () => {
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin-center.js'), 'utf8');
+  const start = admin.indexOf('async function adminApiFetch');
+  assert.notStrictEqual(start, -1);
+  const fn = admin.slice(start, admin.indexOf('function getExpectedRevisionForYear', start));
+  assert.ok(fn.includes(`sessionStorage.getItem(${TOKEN})`), 'admin fetch must read session token');
+  assert.ok(!fn.includes(`localStorage.getItem(${TOKEN})`), 'local token copy no longer exists');
+  assert.ok(fn.includes(`sessionStorage.removeItem(${TOKEN})`), '401 clears session token');
+});
+
+test('publish conflict refreshes the revision cache; success clears the draft', () => {
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin-center.js'), 'utf8');
+  const start = admin.indexOf('async function publishFactoryScheduleYear');
+  const fn = admin.slice(start, admin.indexOf('async function refreshRemoteScheduleCache', start));
+  const conflict = fn.slice(fn.indexOf('resp.status === 409'));
+  assert.ok(
+    conflict.includes('refreshRemoteScheduleCache()'),
+    '409 path must refresh cache so retry uses the new expectedRevision'
+  );
+  assert.ok(fn.includes('clearFactoryDraftYear(y)'), 'published draft must not overlay a rollback');
+});
