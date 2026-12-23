@@ -529,3 +529,75 @@ test('summarizeOvertimeDays: corrupt hours are ignored', () => {
   ]);
   assert.deepStrictEqual(result, { h50: 0, h100: 0, h200: 0, count: 0 });
 });
+
+// ============================================================
+// Confirmed plant rule 2026-12-23: free day +100%, state
+// holiday +200%, split by actual clock minutes at midnight.
+// 11 November is a Polish state holiday.
+// ============================================================
+
+test('summarizeOvertimeDays: added night shift starting on holiday splits at midnight', () => {
+  // 11 Nov 22:00-24:00 holiday +200%; 12 Nov 00:00-06:00 free day +100%.
+  const result = summarizeOvertimeDays(2026, 11, [
+    { day: 11, shift: 'N', factoryShift: '', onVacation: false, overtimes: {} },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 6, h200: 2, count: 1 });
+});
+
+test('summarizeOvertimeDays: added night shift crossing into holiday splits at midnight', () => {
+  // 10 Nov 22:00-24:00 free day +100%; 11 Nov 00:00-06:00 holiday +200%.
+  const result = summarizeOvertimeDays(2026, 11, [
+    { day: 10, shift: 'N', factoryShift: '', onVacation: false, overtimes: {} },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 2, h200: 6, count: 1 });
+});
+
+test('summarizeOvertimeDays: added day shift on holiday is all +200%', () => {
+  const result = summarizeOvertimeDays(2026, 11, [
+    { day: 11, shift: 'R', factoryShift: '', onVacation: false, overtimes: {} },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 0, h200: 8, count: 1 });
+});
+
+test('summarizeOvertimeDays: przed/po around an added free-day shift are +100%', () => {
+  // Added R shift 06:00-14:00 plus 2h po (14:00-16:00) on a free day:
+  // daytime hours, but free-day work, so +100% rather than +50%.
+  const result = summarizeOvertimeDays(2026, 3, [
+    {
+      day: 4,
+      shift: 'R',
+      factoryShift: '',
+      onVacation: false,
+      overtimes: { po: { hours: 2 } },
+    },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 10, h200: 0, count: 2 });
+});
+
+test('categorizeOvertime: po crossing out of a holiday splits at midnight', () => {
+  // P shift on 11 Nov ends 22:00; po 4h = 22:00-02:00.
+  // 22:00-24:00 holiday +200%; 00:00-02:00 night +100%.
+  assert.deepStrictEqual(categorizeOvertime(2026, 11, 11, 'P', 'po', 4), {
+    h50: 0,
+    h100: 2,
+    h200: 2,
+  });
+});
+
+test('categorizeOvertime: po after night shift into a holiday morning is +200%', () => {
+  // N shift starting 10 Nov ends 11 Nov 06:00; po 2h falls on the holiday.
+  assert.deepStrictEqual(categorizeOvertime(2026, 11, 10, 'N', 'po', 2), {
+    h50: 0,
+    h100: 0,
+    h200: 2,
+  });
+});
+
+test('categorizeOvertime: przed on the morning after a holiday is not +200%', () => {
+  // R shift 12 Nov, przed 2h = 04:00-06:00, ordinary night +100%.
+  assert.deepStrictEqual(categorizeOvertime(2026, 11, 12, 'R', 'przed', 2), {
+    h50: 0,
+    h100: 2,
+    h200: 0,
+  });
+});

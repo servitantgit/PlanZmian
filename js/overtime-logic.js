@@ -18,11 +18,14 @@ const overtimeCore =
  * @param {number} month - 1-12
  * @param {number} day - 1-31
  * @param {string} shift - 'R', 'P', 'N'
- * @param {string} position - 'przed', 'po', 'weekend'
+ * @param {string} position - 'przed', 'po', 'weekend', 'added'
  * @param {number} hours
+ * @param {object} [options] - { freeDay: boolean } for work added on a
+ *   factory-free day (no scheduled shift): +100%, or +200% for the minutes
+ *   that actually fall on a state holiday.
  * @returns {object} - { h50, h100, h200 }
  */
-function categorizeOvertime(year, month, day, shift, position, hours) {
+function categorizeOvertime(year, month, day, shift, position, hours, options) {
   const numericHours = Number(hours);
   if (!Number.isFinite(numericHours) || numericHours <= 0) {
     return { h50: 0, h100: 0, h200: 0 };
@@ -31,55 +34,69 @@ function categorizeOvertime(year, month, day, shift, position, hours) {
   if (position !== 'weekend' && !['R', 'P', 'N'].includes(shift)) {
     return { h50: 0, h100: 0, h200: 0 };
   }
-  const yHolidays = (overtimeCore ? overtimeCore.buildHolidays : buildHolidays)(year);
-  const isHoliday = !!yHolidays[month + '-' + day];
-  const dow = new Date(year, month - 1, day).getDay();
-  const isSunday = dow === 0;
+  const build = overtimeCore ? overtimeCore.buildHolidays : buildHolidays;
+  const isHolidayOn = (y, m, d) => !!build(y)[m + '-' + d];
 
-  // Holiday work — always +200%
-  if (isHoliday) return { h50: 0, h100: 0, h200: hours };
-
-  // Weekend overtime (work on a day off/holiday)
+  // Hours-only work on a day off has no recorded clock time, so the whole
+  // entry follows its calendar date: holiday +200%, other free day +100%.
   if (position === 'weekend') {
-    if (isSunday) return { h50: 0, h100: hours, h200: 0 };
-    return { h50: 0, h100: hours, h200: 0 }; // Saturday or dzień wolny — +100%
+    return isHolidayOn(year, month, day)
+      ? { h50: 0, h100: 0, h200: hours }
+      : { h50: 0, h100: hours, h200: 0 };
   }
 
   const [shStart, shEnd] = (overtimeCore ? overtimeCore.shiftHours : shiftHours)[shift];
-  let curHour;
-  if (position === 'przed') curHour = shStart - hours;
-  else curHour = shEnd;
-  if (curHour < 0) curHour += 24;
+  const totalMin = Math.round(hours * 60);
+  // Start minute relative to midnight of the shift's calendar date. This
+  // keeps przed/po and an added night shift on their actual clock dates
+  // when they cross midnight into or out of a holiday.
+  let startMin;
+  if (position === 'przed') startMin = shStart * 60 - totalMin;
+  else if (position === 'added') startMin = shStart * 60;
+  else startMin = shEnd * 60;
 
-  // Count day/night by minutes so fractional hours (0.5, 1.5, 4.8, …) are accurate.
-  // Night window: 22:00–06:00 (same rule as whole-hour path).
-  const totalMin = Math.round(Number(hours) * 60);
-  let nightMin = 0;
-  let dayMin = 0;
-  const startMin = Math.round((((curHour % 24) + 24) % 24) * 60);
+  const freeDay = !!(options && options.freeDay) || position === 'added';
+  const baseMs = Date.UTC(year, month - 1, day);
+  const holidayCache = new Map();
+  const isHolidayAtMinute = (offsetMin) => {
+    const date = new Date(baseMs + offsetMin * 60000);
+    const y = date.getUTCFullYear();
+    if (!holidayCache.has(y)) holidayCache.set(y, build(y));
+    return !!holidayCache.get(y)[date.getUTCMonth() + 1 + '-' + date.getUTCDate()];
+  };
+
+  // Count by minutes so fractional hours and the midnight holiday boundary
+  // are accurate. Night window: 22:00–06:00.
+  let min50 = 0;
+  let min100 = 0;
+  let min200 = 0;
   for (let i = 0; i < totalMin; i++) {
-    const absMin = startMin + i;
-    const hourOfDay = Math.floor(absMin / 60) % 24;
-    if (hourOfDay >= 22 || hourOfDay < 6) nightMin++;
-    else dayMin++;
+    const offsetMin = startMin + i;
+    if (isHolidayAtMinute(offsetMin)) {
+      min200++;
+      continue;
+    }
+    const minuteOfDay = ((offsetMin % 1440) + 1440) % 1440;
+    const hourOfDay = Math.floor(minuteOfDay / 60);
+    // For 4-brigade 24/7 schedule, Saturday and Sunday are regular workdays.
+    // Added work on a factory-free day is +100%; scheduled-shift overtime
+    // keeps the day/night distinction (+50% / +100%).
+    if (freeDay || hourOfDay >= 22 || hourOfDay < 6) min100++;
+    else min50++;
   }
-  // For 4-brigade 24/7 schedule, Saturday and Sunday are regular workdays.
-  // Standard weekly workers (5-day) use +100% for Sunday, but that rule
-  // does not apply here. Only day/night distinction matters.
   // Nearest-minute hours so UI never shows float noise (1.333333…).
   const toHours = (min) => Math.round(min) / 60;
-  return { h50: toHours(dayMin), h100: toHours(nightMin), h200: 0 };
+  return { h50: toHours(min50), h100: toHours(min100), h200: toHours(min200) };
 }
 
 /**
  * Pure monthly summary. Days are supplied by core.js so this stays testable
- * without DOM/localStorage. An added full shift on a factory-free day uses
- * the same rate as recording those 8 hours in the weekend slot: holiday
- * +200%, every other factory-free day +100%.
+ * without DOM/localStorage. Work added on a factory-free day is +100%, and
+ * the minutes that actually fall on a state holiday are +200% — including
+ * an added night shift crossing midnight into or out of the holiday.
  */
 function summarizeOvertimeDays(year, month, days) {
   const total = { h50: 0, h100: 0, h200: 0, count: 0 };
-  const yHolidays = (overtimeCore ? overtimeCore.buildHolidays : buildHolidays)(year);
   const add = (cat) => {
     total.h50 += cat.h50;
     total.h100 += cat.h100;
@@ -95,12 +112,17 @@ function summarizeOvertimeDays(year, month, days) {
     if (!entry || entry.onVacation) continue;
     const ot = entry.overtimes || {};
     const hasShift = ['R', 'P', 'N'].includes(entry.shift);
+    const factoryFree = !['R', 'P', 'N'].includes(entry.factoryShift);
 
     if (hasShift) {
       for (const position of ['przed', 'po']) {
         const hours = validHours(ot[position], 24);
         if (hours !== null) {
-          add(categorizeOvertime(year, month, entry.day, entry.shift, position, hours));
+          add(
+            categorizeOvertime(year, month, entry.day, entry.shift, position, hours, {
+              freeDay: factoryFree,
+            })
+          );
         }
       }
     }
@@ -111,11 +133,8 @@ function summarizeOvertimeDays(year, month, days) {
       continue;
     }
 
-    const factoryFree = !['R', 'P', 'N'].includes(entry.factoryShift);
     if (hasShift && factoryFree) {
-      if (yHolidays[month + '-' + entry.day]) total.h200 += 8;
-      else total.h100 += 8;
-      total.count++;
+      add(categorizeOvertime(year, month, entry.day, entry.shift, 'added', 8));
     }
   }
   return total;
