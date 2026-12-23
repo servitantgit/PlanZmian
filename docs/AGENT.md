@@ -524,9 +524,12 @@ details in `docs/PROJECT_DOCS.md` §3.2.
   `503 { error: 'unavailable' }`. `updatedBy` must never appear in a response.
 - Database: `migrations/0001_init.sql` (`schedule_years`, `schedule_history`).
   `schedule_id` is always `gillette`. Migrations are applied by the owner
-  manually; do NOT create `wrangler.toml`.
-- Client: `js/schedules/remote.js` (classic script, after
-  `js/schedules/gillette/<year>.js`, before `js/core.js`). It applies
+  manually; do NOT create `wrangler.toml` — the `DB` binding and secrets are
+  dashboard-managed, and a Pages `wrangler.toml` can override dashboard
+  configuration. Revisit only with an explicit owner decision and a verified
+  preview deploy; document bindings/secrets by name, never by value.
+- Client: `js/schedules/remote.js` (classic script, after the static
+  `js/schedules/gillette/2026.js` and `2027.js` fallbacks, before `js/core.js`). It applies
   `localStorage['planzmian_remote_schedule_v1']` synchronously at load, then
   fetches `/api/schedule` with `{ cache: 'no-store' }` and applies newer
   revisions through `registerYearData('gillette', ...)`, updating
@@ -544,8 +547,13 @@ details in `docs/PROJECT_DOCS.md` §3.2.
   `GOOGLE_CLIENT_ID`, `email_verified`, e-mail ∈ `ADMIN_EMAILS` (Cloudflare
   Secret, cached ≤60s per isolate). `functions/api/admin/schedule/[year].js` —
   `PUT /api/admin/schedule/:year` with `{ data, hours, expectedRevision }`,
-  `409 revision_conflict` on mismatch, upsert `schedule_years` + insert
-  `schedule_history`. `functions/_lib/validate.mjs` is a pure validator and
+  The revision check is inside the conditional write (`UPDATE ... WHERE
+  revision = expectedRevision`, or `INSERT ... SELECT ... WHERE NOT EXISTS`
+  for a new year), and the year + `schedule_history` row for the **new**
+  revision are written in one D1 batch; history is guarded by
+  `changes() = 1`. A concurrent/stale PUT writes nothing and gets
+  `409 revision_conflict` with `currentRevision`. History pruning to 30 rows
+  and preserving a pre-first-Publish seed row are not implemented yet. `functions/_lib/validate.mjs` is a pure validator and
   **never recomputes hours**; `updatedBy` is never returned to a client.
   Client entry point: `publishFactoryScheduleYear(year)` in
   `js/admin-center.js` (📤 on the factory editor bar, Publish in Admin
@@ -556,7 +564,11 @@ details in `docs/PROJECT_DOCS.md` §3.2.
   panel answering 403. A smoke check asserts the exact client list.
 - Phase 3 (history list + rollback UI/API) is out of scope until requested.
 - Failure policy: any network/parse error is silently ignored; the app must
-  behave exactly as before (static `2026.js` + local cache).
+  behave exactly as before (static `2026.js`/`2027.js` fallbacks + local cache).
+- Security headers: `_headers` carries the CSP (Umami + Google Identity/API
+  origins allowlisted; `style-src` still allows inline styles). Inline
+  scripts must be extracted to files or CSP will block them; do not widen
+  `script-src` with `unsafe-inline` to make a page work.
 
 ### 7.2 Personal schedule overrides
 
