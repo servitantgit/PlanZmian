@@ -377,3 +377,170 @@ test('getPersonalShiftOverrides: invalid shiftOverrides are normalized away', ()
   const result = getPersonalShiftOverrides(payload);
   assert.deepStrictEqual(result, { '2026-1-A-15': 'R' });
 });
+
+// ============================================================
+// decideDriveUpload / validateDrivePayload / sync meta safety
+// ============================================================
+
+const {
+  decideDriveUpload,
+  validateDrivePayload,
+  getSyncMeta,
+  updateLastSync,
+  hasUnsyncedChanges,
+  resetSyncMeta,
+  markRestoredAsUnsynced,
+} = require('../js/personal/sync-tracking.js');
+
+test('decideDriveUpload: no remote copy allows first upload', () => {
+  assert.strictEqual(decideDriveUpload({ remotePayload: null }).action, 'allow');
+});
+
+test('decideDriveUpload: identical fingerprint needs no upload', () => {
+  const decision = decideDriveUpload({
+    remotePayload: { revision: 9 },
+    localFingerprint: 'v1-a',
+    remoteFingerprint: 'v1-a',
+    localRevision: 3,
+    syncedFingerprint: 'v1-old',
+  });
+  assert.strictEqual(decision.action, 'identical');
+});
+
+test('decideDriveUpload: remote revision ahead requires confirmation', () => {
+  const decision = decideDriveUpload({
+    remotePayload: { revision: 9 },
+    localFingerprint: 'v1-local',
+    remoteFingerprint: 'v1-remote',
+    localRevision: 3,
+    syncedFingerprint: 'v1-remote',
+  });
+  assert.deepStrictEqual(decision, { action: 'confirm', reason: 'remote-revision-ahead' });
+});
+
+test('decideDriveUpload: remote changed since sync base requires confirmation', () => {
+  const decision = decideDriveUpload({
+    remotePayload: { revision: 3 },
+    localFingerprint: 'v1-local',
+    remoteFingerprint: 'v1-other-device',
+    localRevision: 3,
+    syncedFingerprint: 'v1-base',
+  });
+  assert.strictEqual(decision.action, 'confirm');
+});
+
+test('decideDriveUpload: existing remote without sync base requires confirmation', () => {
+  const decision = decideDriveUpload({
+    remotePayload: { revision: 1 },
+    localFingerprint: 'v1-local',
+    remoteFingerprint: 'v1-remote',
+    localRevision: 1,
+    syncedFingerprint: '',
+  });
+  assert.deepStrictEqual(decision, { action: 'confirm', reason: 'no-sync-base' });
+});
+
+test('decideDriveUpload: remote is the sync base allows upload', () => {
+  const decision = decideDriveUpload({
+    remotePayload: { revision: 3 },
+    localFingerprint: 'v1-local-newer',
+    remoteFingerprint: 'v1-base',
+    localRevision: 3,
+    syncedFingerprint: 'v1-base',
+  });
+  assert.strictEqual(decision.action, 'allow');
+});
+
+test('validateDrivePayload: valid v4 payload passes', () => {
+  assert.strictEqual(
+    validateDrivePayload({
+      version: 4,
+      revision: 2,
+      prefs: {},
+      shiftOverrides: {},
+      factoryDrafts: {},
+      urlops: { A: ['2026-01-02'] },
+      overtimes: {},
+      notes: {},
+      vacationLimits: {},
+    }).ok,
+    true
+  );
+});
+
+test('validateDrivePayload: wrong category type rejects whole payload', () => {
+  const result = validateDrivePayload({ notes: [], urlops: { A: 'not-array' } });
+  assert.strictEqual(result.ok, false);
+  assert.ok(result.errors.includes('notes'));
+  assert.ok(result.errors.includes('urlops.A'));
+});
+
+test('validateDrivePayload: empty and non-object payloads rejected', () => {
+  assert.strictEqual(validateDrivePayload({}).ok, false);
+  assert.strictEqual(validateDrivePayload(null).ok, false);
+  assert.strictEqual(validateDrivePayload([]).ok, false);
+});
+
+test('getSyncFingerprint: vacationPreUsed changes the fingerprint', () => {
+  const base = { prefs: { vacationPreUsed: { A: 1 } }, notes: {} };
+  const changed = { prefs: { vacationPreUsed: { A: 2 } }, notes: {} };
+  assert.notStrictEqual(getSyncFingerprint(base), getSyncFingerprint(changed));
+});
+
+function installLocalStorageStub() {
+  const store = new Map();
+  global.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  };
+  return store;
+}
+
+test('sync meta: corrupt meta reads as unsynced, never as synced', () => {
+  const store = installLocalStorageStub();
+  store.set('gillette_sync_meta', '{broken json');
+  assert.strictEqual(getSyncMeta().metaCorrupt, true);
+  assert.strictEqual(hasUnsyncedChanges(), true);
+});
+
+test('sync meta: invalid numbers are sanitized to zero', () => {
+  const store = installLocalStorageStub();
+  store.set(
+    'gillette_sync_meta',
+    JSON.stringify({ lastModified: 'x', lastSync: -5, revision: NaN, changeCount: -1 })
+  );
+  const meta = getSyncMeta();
+  assert.strictEqual(meta.lastModified, 0);
+  assert.strictEqual(meta.lastSync, 0);
+  assert.strictEqual(meta.revision, 0);
+  assert.strictEqual(meta.changeCount, 0);
+});
+
+test('updateLastSync: fingerprints the sent payload, not later local edits', () => {
+  installLocalStorageStub();
+  const sentPayload = { notes: { '2026-1-1-A': [{ id: '1', tag: null, text: 'sent' }] } };
+  updateLastSync(4, sentPayload);
+  const meta = getSyncMeta();
+  assert.strictEqual(meta.syncedFingerprint, getSyncFingerprint(sentPayload));
+  assert.strictEqual(meta.revision, 4);
+});
+
+test('markRestoredAsUnsynced: restore is unsynced until uploaded', () => {
+  installLocalStorageStub();
+  updateLastSync(4, { notes: {} });
+  markRestoredAsUnsynced(2);
+  const meta = getSyncMeta();
+  assert.strictEqual(meta.syncedFingerprint, '');
+  assert.strictEqual(meta.lastSync, 0);
+  assert.strictEqual(meta.revision, 4, 'revision never regresses');
+  assert.strictEqual(hasUnsyncedChanges(), true);
+});
+
+test('resetSyncMeta: logout leaves no inherited sync state', () => {
+  const store = installLocalStorageStub();
+  updateLastSync(4, { notes: {} });
+  resetSyncMeta();
+  assert.strictEqual(store.has('gillette_sync_meta'), false);
+  assert.strictEqual(getSyncMeta().revision, 0);
+});

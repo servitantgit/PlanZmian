@@ -1116,6 +1116,8 @@ window.translations.en = {
   uploadWarningLoss: 'Loss',
   uploadWarningHint: 'If this is not intentional — cancel and download from Drive first.',
   uploadWarningProceed: 'Upload anyway',
+  uploadConflictTitle: 'Sync conflict',
+  uploadConflictBody: 'The copy on Google Drive changed since this device last synced (or belongs to another account). Uploading will overwrite it with local data. If unsure — cancel and download from Drive first.',
   driveUploadCancelled: 'Upload cancelled',
 
   // === ROLLING BACKUPS (Session 2) ===

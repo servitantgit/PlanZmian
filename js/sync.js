@@ -708,6 +708,78 @@ async function findDriveFile() {
   return newest;
 }
 
+/* === SYNC OPERATION LOCK ===
+   Upload, download and backup-restore share gDriveFileId and local state.
+   Running two at once can write personal data into a backup file or race
+   revisions, so they are strictly serialized: a second operation is
+   refused with a toast instead of interleaving. */
+let driveSyncOperationInFlight = null;
+
+async function withDriveSyncLock(name, operation) {
+  if (driveSyncOperationInFlight) {
+    showToast('warn', '☁️ ' + t('driveSyncing'));
+    return false;
+  }
+  driveSyncOperationInFlight = name;
+  try {
+    return await operation();
+  } finally {
+    driveSyncOperationInFlight = null;
+  }
+}
+
+/** Confirm overwriting a Drive copy that is not this device's sync base. */
+function showUploadConflictWarning() {
+  return new Promise((resolve) => {
+    showModal({
+      title: '⚠️ ' + t('uploadConflictTitle'),
+      body: '<p>' + t('uploadConflictBody') + '</p>',
+      buttons: [
+        { text: t('cancel'), class: 'secondary', onClick: () => resolve(false) },
+        { text: t('uploadWarningProceed'), class: 'danger', onClick: () => resolve(true) },
+      ],
+    });
+  });
+}
+
+/**
+ * Fetches the main Drive payload with an explicit status, so "no file yet"
+ * is never confused with "could not read the existing file". Upload fails
+ * closed on the second: overwriting a copy we could not inspect is exactly
+ * the silent-data-loss scenario.
+ */
+async function fetchDriveRemotePayloadResult() {
+  try {
+    if (!gDriveFileId) {
+      const found = await findDriveFile();
+      if (!found) return { status: 'none', payload: null };
+      gDriveFileId = found.id;
+      localStorage.setItem('grafik_drive_file_id', gDriveFileId);
+    }
+    const resp = await driveFetch(
+      'https://www.googleapis.com/drive/v3/files/' + gDriveFileId + '?alt=media'
+    );
+    if (resp.status === 404) {
+      gDriveFileId = null;
+      localStorage.removeItem('grafik_drive_file_id');
+      const found = await findDriveFile();
+      if (!found) return { status: 'none', payload: null };
+      gDriveFileId = found.id;
+      localStorage.setItem('grafik_drive_file_id', gDriveFileId);
+      return fetchDriveRemotePayloadResult();
+    }
+    if (!resp.ok) return { status: 'error', payload: null };
+    const data = await resp.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { status: 'error', payload: null };
+    }
+    return { status: 'ok', payload: data };
+  } catch (e) {
+    console.warn('[sync]', 'fetchDriveRemotePayloadResult failed', e);
+    return { status: 'error', payload: null };
+  }
+}
+
 /* === PRE-UPLOAD REGRESSION CHECK (Session 1) ===
    Guards uploadToDrive() against accidentally overwriting a richer Drive
    copy with a stale local payload. Compares local vs remote entry counts
@@ -717,16 +789,9 @@ async function findDriveFile() {
    category regressed enough — in all those cases upload proceeds silently.
    Reuses buildLocalSyncPayload / countSyncPayloadStats / fetchDriveRemotePayload
    which already exist and are used by the Sync Options panel diff table. */
-async function detectUploadRegression() {
+async function detectUploadRegression(remotePayload) {
   const localPayload = buildLocalSyncPayload();
   const localStats = countSyncPayloadStats(localPayload);
-  let remotePayload;
-  try {
-    remotePayload = await fetchDriveRemotePayload();
-  } catch (e) {
-    console.warn('[sync]', 'Pre-upload check failed, allowing upload', e);
-    return null;
-  }
   if (!remotePayload) return null;
   const remoteStats = countSyncPayloadStats(remotePayload);
 
@@ -1076,28 +1141,35 @@ async function restoreFromBackup(fileId, backupLabel) {
     '💾 ' + t('backupRestoreConfirmTitle'),
     t('backupRestoreConfirmBody', { label: backupLabel }),
     async () => {
-      if (!(await ensureDriveToken(true))) {
-        showToast('warn', '☁️ ' + t('driveLoginRequired'));
-        return;
-      }
-
-      // Temporarily override gDriveFileId to point to backup, download, restore original
-      const originalFileId = gDriveFileId;
-      gDriveFileId = fileId;
-
-      try {
-        const success = await downloadFromDrive(false);
-        if (success) {
-          showToast('success', '💾 ' + t('backupRestored', { label: backupLabel }));
+      await withDriveSyncLock('restore', async () => {
+        if (!(await ensureDriveToken(true))) {
+          showToast('warn', '☁️ ' + t('driveLoginRequired'));
+          return false;
         }
-      } catch (e) {
-        console.error('[sync]', 'restoreFromBackup failed', e);
-        showToast('error', '☁️ ' + t('driveDownloadError'));
-      } finally {
-        // Restore original main file id (backup restore shouldn't change main pointer)
-        gDriveFileId = originalFileId;
-        localStorage.setItem('grafik_drive_file_id', gDriveFileId || '');
-      }
+
+        // Temporarily override gDriveFileId to point to backup, download,
+        // restore original. The sync lock keeps a parallel upload from
+        // writing into the backup file during this window.
+        const originalFileId = gDriveFileId;
+        gDriveFileId = fileId;
+
+        try {
+          const success = await downloadFromDriveLocked(false, { fromBackup: true });
+          if (success) {
+            showToast('success', '💾 ' + t('backupRestored', { label: backupLabel }));
+          }
+          return success;
+        } catch (e) {
+          console.error('[sync]', 'restoreFromBackup failed', e);
+          showToast('error', '☁️ ' + t('driveDownloadError'));
+          return false;
+        } finally {
+          // Restore original main file id (backup restore shouldn't change main pointer)
+          gDriveFileId = originalFileId;
+          if (gDriveFileId) localStorage.setItem('grafik_drive_file_id', gDriveFileId);
+          else localStorage.removeItem('grafik_drive_file_id');
+        }
+      });
     },
     { primaryText: t('backupRestoreBtn'), primaryClass: 'primary' }
   );
@@ -1112,16 +1184,62 @@ window.restoreFromBackup = restoreFromBackup;
 
 /* === ZAPIS (create lub update) === */
 async function uploadToDrive(force = false) {
+  return withDriveSyncLock('upload', () => uploadToDriveLocked(force));
+}
+
+async function uploadToDriveLocked(force = false) {
   if (!(await ensureDriveToken(true))) {
     showToast('warn', `☁️ ${t('driveLoginRequired')}`);
     return false;
   }
 
-  // Pre-upload regression check (Session 1): if the local payload has
-  // significantly fewer entries than the current Drive copy, ask for
-  // confirmation before overwriting. Runs after token is valid so the
-  // remote fetch does not itself trigger a login popup mid-check.
-  const regression = await detectUploadRegression();
+  // Read the current Drive copy first and fail closed: if it exists but
+  // cannot be inspected, do not overwrite it blind.
+  const remoteResult = await fetchDriveRemotePayloadResult();
+  if (remoteResult.status === 'error') {
+    showToast('error', `☁️ ${t('driveSyncError')}`);
+    return false;
+  }
+  const remotePayload = remoteResult.payload;
+
+  if (remotePayload && typeof decideDriveUpload === 'function') {
+    const meta = typeof getSyncMeta === 'function' ? getSyncMeta() : {};
+    const decision = decideDriveUpload({
+      localRevision: typeof getSyncRevision === 'function' ? getSyncRevision() : 0,
+      remotePayload,
+      localFingerprint:
+        typeof getSyncFingerprint === 'function' ? getSyncFingerprint() : '',
+      remoteFingerprint:
+        typeof getSyncFingerprint === 'function'
+          ? getSyncFingerprint(remotePayload)
+          : '',
+      syncedFingerprint: meta.syncedFingerprint || '',
+    });
+    if (decision.action === 'identical') {
+      if (typeof updateLastSync === 'function') {
+        updateLastSync(
+          typeof remotePayload.revision === 'number' ? remotePayload.revision : undefined,
+          remotePayload
+        );
+      }
+      gDriveRemoteNewer = false;
+      updateDriveUI();
+      updateMenuSyncStatus();
+      showToast('success', `☁️ ${t('driveSaved')}`);
+      return true;
+    }
+    if (decision.action === 'confirm') {
+      const confirmed = await showUploadConflictWarning();
+      if (!confirmed) {
+        showToast('info', t('driveUploadCancelled'));
+        return false;
+      }
+    }
+  }
+
+  // Pre-upload regression check: significantly fewer local entries than the
+  // Drive copy needs its own explicit confirmation.
+  const regression = await detectUploadRegression(remotePayload);
   if (regression) {
     const confirmed = await showUploadRegressionWarning(regression);
     if (!confirmed) {
@@ -1130,51 +1248,36 @@ async function uploadToDrive(force = false) {
     }
   }
 
-  // Capture current main file content BEFORE overwriting (Session 2: rolling backups).
-  // Used by rotateBackups() after successful upload. Best-effort — if fetch fails,
-  // previousMainContent stays null and rotation is skipped for this cycle.
-  // Stale-device fallback (Session 2 hotfix): when localStorage was cleared
-  // (private mode, cache wipe, iOS 7-day storage eviction) gDriveFileId is null
-  // even though a main file exists on Drive. Without fallback, the accidental
-  // overwrite would take no backup — the exact scenario backups exist to guard
-  // against. One extra Drive lookup only for the no-id case.
-  let previousMainContent = null;
-  try {
-    let idForCapture = gDriveFileId;
-    if (!idForCapture) {
-      const found = await findDriveFile();
-      if (found && found.id) idForCapture = found.id;
-    }
-    if (idForCapture) {
-      const prevResp = await driveFetch(
-        'https://www.googleapis.com/drive/v3/files/' + idForCapture + '?alt=media'
-      );
-      if (prevResp.ok) {
-        previousMainContent = await prevResp.text();
-      }
-    }
-  } catch (e) {
-    console.warn('[sync]', 'Failed to capture previous main content for backup', e);
-  }
+  // Previous main content for rolling backups comes from the copy already
+  // fetched and inspected above — no second, unchecked read.
+  const previousMainContent = remotePayload ? JSON.stringify(remotePayload) : null;
 
 // Compact v4 payload: public factory data stays in the application.
   const priorRevision = typeof getSyncRevision === 'function' ? getSyncRevision() : 0;
-  const nextRevision = priorRevision + 1;
-  const payload = {
-    version: 4,
-    revision: nextRevision,
-    savedAt: new Date().toISOString(),
-    prefs: prefs,
-    shiftOverrides:
-      typeof getPersonalShiftOverrides === 'function'
-        ? getPersonalShiftOverrides()
-        : {},
-    factoryDrafts: factoryDrafts,
-    urlops: urlops,
-    overtimes: overtimes,
-    notes: notes,
-    vacationLimits: prefs.urlopLimits || {},
-  };
+  const remoteRevision =
+    remotePayload && typeof remotePayload.revision === 'number'
+      ? remotePayload.revision
+      : 0;
+  const nextRevision = Math.max(priorRevision, remoteRevision) + 1;
+  // Deep snapshot: edits made while the request is in flight must not leak
+  // into the payload or into the synced fingerprint.
+  const payload = JSON.parse(
+    JSON.stringify({
+      version: 4,
+      revision: nextRevision,
+      savedAt: new Date().toISOString(),
+      prefs: prefs,
+      shiftOverrides:
+        typeof getPersonalShiftOverrides === 'function'
+          ? getPersonalShiftOverrides()
+          : {},
+      factoryDrafts: factoryDrafts,
+      urlops: urlops,
+      overtimes: overtimes,
+      notes: notes,
+      vacationLimits: prefs.urlopLimits || {},
+    })
+  );
   const json = JSON.stringify(payload);
 
   try {
@@ -1232,7 +1335,7 @@ async function uploadToDrive(force = false) {
       }
     }
     showToast('success', `☁️ ${t('driveSaved')}`);
-    if (typeof updateLastSync === 'function') updateLastSync(nextRevision);
+    if (typeof updateLastSync === 'function') updateLastSync(nextRevision, payload);
     gDriveRemoteNewer = false;
     // Refresh remote mtime so this device is not flagged as behind
     setStoredRemoteMtime(Date.now());
@@ -1261,6 +1364,12 @@ async function uploadToDrive(force = false) {
 
 /* === ODCZYT === */
 async function downloadFromDrive(confirmOverwrite = false) {
+  return withDriveSyncLock('download', () =>
+    downloadFromDriveLocked(confirmOverwrite)
+  );
+}
+
+async function downloadFromDriveLocked(confirmOverwrite = false, options = {}) {
   if (!(await ensureDriveToken(true))) {
     showToast('warn', `☁️ ${t('driveLoginRequired')}`);
     return false;
@@ -1283,9 +1392,17 @@ async function downloadFromDrive(confirmOverwrite = false) {
       return false;
     }
     const data = await resp.json();
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       showToast('error', `☁️ ${t('driveInvalidDataFormat')}`);
       return false;
+    }
+    if (typeof validateDrivePayload === 'function') {
+      const validation = validateDrivePayload(data);
+      if (!validation.ok) {
+        console.warn('[sync]', 'download payload rejected:', validation.errors.join(', '));
+        showToast('error', `☁️ ${t('driveInvalidDataFormat')}`);
+        return false;
+      }
     }
 
     const doApply = () => {
@@ -1447,13 +1564,29 @@ async function downloadFromDrive(confirmOverwrite = false) {
       }
 
       if (applyErrors.length) {
+        // Partial apply is NOT synced: marking it synced would let the next
+        // upload overwrite the good Drive copy with the incomplete local one.
         showToast('warn', `☁️ ${t('driveDownloadedWithErrors')}: ` + applyErrors.join(', '));
-      } else {
-        showToast('success', `☁️ ${t('driveDownloaded')}`);
+        updateDriveUI();
+        updateMenuSyncStatus();
+        return false;
       }
-      // Saves above bump lastModified — mark synced AFTER apply
-      if (typeof updateLastSync === 'function') {
-        updateLastSync(typeof data.revision === 'number' ? data.revision : undefined);
+      showToast('success', `☁️ ${t('driveDownloaded')}`);
+      if (options.fromBackup) {
+        // Restored data differs from the main Drive file by definition:
+        // it is unsynced until the user uploads it.
+        if (typeof markRestoredAsUnsynced === 'function') {
+          markRestoredAsUnsynced(
+            typeof data.revision === 'number' ? data.revision : undefined
+          );
+        }
+      } else if (typeof updateLastSync === 'function') {
+        // Saves above bump lastModified — mark synced AFTER apply, with the
+        // downloaded payload's fingerprint.
+        updateLastSync(
+          typeof data.revision === 'number' ? data.revision : undefined,
+          data
+        );
       }
       gDriveRemoteNewer = false;
       setStoredRemoteMtime(Date.now());
@@ -1466,6 +1599,7 @@ async function downloadFromDrive(confirmOverwrite = false) {
           updateDriveUI();
           updateMenuSyncStatus();
         });
+      return true;
     };
 
     if (confirmOverwrite) {
@@ -1473,10 +1607,9 @@ async function downloadFromDrive(confirmOverwrite = false) {
         primaryText: t('download'),
         primaryClass: 'primary',
       });
-    } else {
-      doApply();
+      return true;
     }
-    return true;
+    return doApply();
   } catch (e) {
     console.error('[SYNC] download:', e);
     showToast('error', `☁️ ${t('driveDownloadError')}`);
@@ -2324,6 +2457,13 @@ function performLogoutDrive() {
   localStorage.removeItem(DRIVE_TOKEN_SCOPE_KEY);
   localStorage.removeItem(DRIVE_EMAIL_TRIES_KEY);
   gDriveGrantedScope = '';
+  gDriveRemoteNewer = false;
+  gDriveCheckStale = false;
+  window._syncConflictWarned = false;
+  clearStoredRemoteMtime();
+  // Sync meta belongs to the previous account: revision/fingerprint must
+  // not be inherited by the next Google account on this device.
+  if (typeof resetSyncMeta === 'function') resetSyncMeta();
   clearDriveSessionFlag();
   showToast('info', `☁️ ${t('driveLoggedOut')}`);
   refreshAfterDriveAuth();
@@ -2414,6 +2554,23 @@ function initSync() {
   updateDriveUI();
   updateMenuSyncStatus();
 
+  // Registered unconditionally (handlers check the opt-in themselves), so
+  // enabling Drive later in the session still gets online/visibility retry.
+  window.addEventListener('online', () => {
+    if (isDriveAutoSyncEnabled() && isDriveLoggedIn()) {
+      handleAutoSyncCheck();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      isDriveAutoSyncEnabled() &&
+      isDriveLoggedIn()
+    ) {
+      handleAutoSyncCheck();
+    }
+  });
+
   if (!driveFeatureOn()) {
     // Opt-out: no GIS load, no silent refresh, no auto-sync — no login popups.
     return;
@@ -2437,18 +2594,6 @@ function initSync() {
     }
   });
 
-  // Auto-check Drive when user returns to the PWA (unlock phone, switch tab
-  // back, etc). handleAutoSyncCheck() silently refreshes the token itself,
-  // so this keeps working even after the access token has expired.
-  document.addEventListener('visibilitychange', () => {
-    if (
-      document.visibilityState === 'visible' &&
-      isDriveAutoSyncEnabled() &&
-      isDriveLoggedIn()
-    ) {
-      handleAutoSyncCheck();
-    }
-  });
 }
 
 if (document.readyState === 'loading') {

@@ -41,6 +41,8 @@ let remoteAppliedRevisions = {};
 // True after the first apply of this page load -> suppresses the first toast
 let remoteHasAppliedOnce = false;
 let remoteLastCheckAt = 0;
+let remoteFetchInFlight = false;
+let remoteFetchSequence = 0;
 
 /* === VALIDATION (client-side copy of the server rules) === */
 
@@ -100,15 +102,11 @@ function validateRemoteYearPayload(year, entry) {
  * @returns {boolean}
  */
 function validateRemoteSchedulePayload(payload) {
+  // Shape only: one damaged year must not block every other year.
+  // applyRemoteSchedulePayload validates and skips years individually.
   if (!remoteIsPlainObject(payload)) return false;
   if (!remoteIsPlainObject(payload.years)) return false;
-  const years = Object.keys(payload.years);
-  for (let i = 0; i < years.length; i++) {
-    const year = Number(years[i]);
-    if (!Number.isInteger(year)) return false;
-    if (!validateRemoteYearPayload(year, payload.years[years[i]])) return false;
-  }
-  return true;
+  return Object.keys(payload.years).every((key) => Number.isInteger(Number(key)));
 }
 
 /* === APPLICATION === */
@@ -165,11 +163,18 @@ function applyRemoteSchedulePayload(payload) {
       result.skipped.push(year);
       continue;
     }
+    const entryRevision = Number(entry.revision) || 0;
+    const appliedRevision = remoteAppliedRevisions[year];
+    if (typeof appliedRevision === 'number' && entryRevision <= appliedRevision) {
+      // Downgrade or replayed response: never roll the schedule backwards.
+      result.skipped.push(year);
+      continue;
+    }
 
     const data = remoteReplaceYearInPlace(factorySchedule, year, entry.data);
     const hours = remoteReplaceYearInPlace(factoryMonthHours, year, entry.hours);
     registerYearDataFn(REMOTE_SCHEDULE_ID, year, data, hours);
-    remoteAppliedRevisions[year] = Number(entry.revision) || 0;
+    remoteAppliedRevisions[year] = entryRevision;
     result.applied.push(year);
   }
 
@@ -189,14 +194,25 @@ function remoteReadCache() {
   }
 }
 
-function remoteWriteCache(payload) {
+function remoteWriteCache(payload, appliedYears) {
   try {
+    // Merge only years that were actually applied into the previous cache.
+    // A partial/damaged response must not evict a complete older cache.
+    const previous = remoteReadCache();
+    const years =
+      previous && remoteIsPlainObject(previous.years) ? { ...previous.years } : {};
+    const applied = Array.isArray(appliedYears) ? appliedYears : [];
+    applied.forEach((year) => {
+      if (payload.years && payload.years[String(year)]) {
+        years[String(year)] = payload.years[String(year)];
+      }
+    });
     remoteRegistry().localStorage.setItem(
       REMOTE_SCHEDULE_CACHE_KEY,
       JSON.stringify({
         scheduleId: REMOTE_SCHEDULE_ID,
         generatedAt: payload.generatedAt || '',
-        years: payload.years || {},
+        years,
       })
     );
   } catch (err) {
@@ -237,20 +253,32 @@ function refreshAfterRemoteSchedule() {
 function remoteHasNewerRevisions(payload) {
   if (!remoteIsPlainObject(payload) || !remoteIsPlainObject(payload.years)) return false;
   const years = Object.keys(payload.years);
-  if (years.length !== Object.keys(remoteAppliedRevisions).length) return true;
   for (let i = 0; i < years.length; i++) {
     const year = Number(years[i]);
-    const revision = Number(payload.years[years[i]].revision) || 0;
-    if (remoteAppliedRevisions[year] !== revision) return true;
+    const entry = payload.years[years[i]];
+    if (!validateRemoteYearPayload(year, entry)) continue;
+    const revision = Number(entry.revision) || 0;
+    const applied = remoteAppliedRevisions[year];
+    if (typeof applied !== 'number' || revision > applied) return true;
   }
   return false;
 }
 
+function resetRemoteAppliedRevisions() {
+  remoteAppliedRevisions = {};
+  remoteHasAppliedOnce = false;
+}
+
 async function fetchRemoteSchedule() {
+  if (remoteFetchInFlight) return;
+  remoteFetchInFlight = true;
+  const sequence = ++remoteFetchSequence;
   try {
     const response = await fetch(REMOTE_SCHEDULE_ENDPOINT, { cache: 'no-store' });
+    if (sequence !== remoteFetchSequence) return;
     if (!response || response.status !== 200) return;
     const payload = await response.json();
+    if (sequence !== remoteFetchSequence) return;
     if (!validateRemoteSchedulePayload(payload)) {
       console.warn('[schedules/remote] invalid payload shape — ignored');
       return;
@@ -259,11 +287,13 @@ async function fetchRemoteSchedule() {
 
     const outcome = applyRemoteSchedulePayload(payload);
     if (!outcome.applied.length) return;
-    remoteWriteCache(payload);
+    remoteWriteCache(payload, outcome.applied);
     refreshAfterRemoteSchedule();
   } catch (err) {
     // Offline / 503 / parse error: stay silent, keep cache + static schedule.
     console.warn('[schedules/remote] remote schedule unavailable');
+  } finally {
+    if (sequence === remoteFetchSequence) remoteFetchInFlight = false;
   }
 }
 
@@ -330,5 +360,6 @@ if (typeof module !== 'undefined' && module.exports) {
     validateRemoteSchedulePayload,
     applyRemoteSchedulePayload,
     remoteHasNewerRevisions,
+    resetRemoteAppliedRevisions,
   };
 }
