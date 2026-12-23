@@ -18,6 +18,7 @@ const ASSETS = [
   './css/app-shell.css',
   './css/variables.css',
   './css/views.css',
+  './js/duration.js',
   './js/schedules/_core.js',
   './js/schedules/_registry.js',
   './js/schedules/gillette/metadata.js',
@@ -55,12 +56,14 @@ const ASSETS = [
 ];
 
 /* === INSTALL: cache'ujemy wszystkie zasoby ===
-   cache.addAll() is all-or-nothing: a single 404 or flaky request rejects the
-   whole install, so the new service worker never activates and the user stays
-   on the old build with no visible error. We therefore cache the app shell
-   (index.html + './') strictly and everything else best-effort, logging what
-   failed instead of aborting the update. */
-const CRITICAL_ASSETS = ['./', './index.html'];
+   The app shell (HTML/CSS/JS/manifest) is precached atomically: if any of
+   it fails, install rejects, this worker never activates, and the previous
+   worker with its complete cache keeps serving offline. The old best-effort
+   install activated with a partial cache and activate then deleted the
+   complete old cache — offline the app could fail to start at all.
+   Icons stay best-effort: a missing icon must not block an update. */
+const CRITICAL_ASSETS = ASSETS.filter((a) => !a.startsWith('./icons/'));
+const OPTIONAL_ASSETS = ASSETS.filter((a) => a.startsWith('./icons/'));
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -68,13 +71,12 @@ self.addEventListener('install', (event) => {
       .open(CACHE_NAME)
       .then(async (cache) => {
         await cache.addAll(CRITICAL_ASSETS);
-        const rest = ASSETS.filter((a) => !CRITICAL_ASSETS.includes(a));
-        const results = await Promise.allSettled(rest.map((a) => cache.add(a)));
+        const results = await Promise.allSettled(OPTIONAL_ASSETS.map((a) => cache.add(a)));
         const failed = results
-          .map((r, i) => (r.status === 'rejected' ? rest[i] : null))
+          .map((r, i) => (r.status === 'rejected' ? OPTIONAL_ASSETS[i] : null))
           .filter(Boolean);
         if (failed.length) {
-          console.warn('[SW] not precached (will be fetched on demand):', failed);
+          console.warn('[SW] icons not precached (will be fetched on demand):', failed);
         }
       })
       .then(() => self.skipWaiting())
@@ -137,7 +139,9 @@ self.addEventListener('fetch', (event) => {
           .then((response) => {
             if (response && response.status === 200 && response.type === 'basic') {
               const clone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              event.waitUntil(
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+              );
             }
             return response;
           })
@@ -158,7 +162,9 @@ self.addEventListener('fetch', (event) => {
           .then((response) => {
             if (response && response.status === 200 && response.type === 'basic') {
               const clone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              event.waitUntil(
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+              );
             }
             return response;
           })
