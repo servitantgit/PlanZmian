@@ -932,6 +932,49 @@ function mergeSyncDraftValue(localValue, remoteValue) {
 }
 
 /**
+ * Three-way merge for two tabs of the same browser sharing localStorage.
+ * `base` is what this tab last saw persisted, `stored` is what another tab
+ * wrote since, `local` is this tab's new value. A key only one side changed
+ * keeps that side's value, so notes added on different days in two tabs both
+ * survive. A key both sides changed differently resolves to this tab (the
+ * latest save), except arrays, which union — a vacation or note added in
+ * either tab is kept. Pure: inputs are not mutated.
+ */
+function mergeStoredValue(base, stored, local) {
+  const baseSer = stableSyncSerialize(base === undefined ? null : base);
+  const storedSer = stableSyncSerialize(stored === undefined ? null : stored);
+  const localSer = stableSyncSerialize(local === undefined ? null : local);
+  if (localSer === baseSer) return cloneSyncValue(stored);
+  if (storedSer === baseSer || storedSer === localSer) return cloneSyncValue(local);
+  if (isSyncPlainObject(base) && isSyncPlainObject(stored) && isSyncPlainObject(local)) {
+    const merged = {};
+    const keys = new Set([
+      ...Object.keys(base),
+      ...Object.keys(stored),
+      ...Object.keys(local),
+    ]);
+    keys.forEach((key) => {
+      const value = mergeStoredValue(base[key], stored[key], local[key]);
+      if (value !== undefined) merged[key] = value;
+    });
+    return merged;
+  }
+  if (Array.isArray(stored) && Array.isArray(local)) {
+    const seen = new Set();
+    const merged = [];
+    [...stored, ...local].forEach((item) => {
+      const ser = stableSyncSerialize(item === undefined ? null : item);
+      if (!seen.has(ser)) {
+        seen.add(ser);
+        merged.push(cloneSyncValue(item));
+      }
+    });
+    return merged;
+  }
+  return cloneSyncValue(local);
+}
+
+/**
  * Merges two sync payloads into one that keeps both devices' data.
  * Notes/vacations/overtime union; single-value clashes (custom shift,
  * limits, prefs) resolve to this device. Pure: inputs are not mutated.
@@ -980,6 +1023,7 @@ if (typeof window !== 'undefined') {
   window.decideDriveUpload = decideDriveUpload;
   window.detectSyncConflict = detectSyncConflict;
   window.mergeSyncPayloads = mergeSyncPayloads;
+  window.mergeStoredValue = mergeStoredValue;
   window.validateDrivePayload = validateDrivePayload;
   window.resetSyncMeta = resetSyncMeta;
   window.markRestoredAsUnsynced = markRestoredAsUnsynced;
@@ -1003,6 +1047,7 @@ if (typeof module !== 'undefined' && module.exports) {
     decideDriveUpload,
     detectSyncConflict,
     mergeSyncPayloads,
+    mergeStoredValue,
     validateDrivePayload,
     getSyncMeta,
     setSyncMeta,

@@ -386,6 +386,7 @@ const {
   decideDriveUpload,
   detectSyncConflict,
   mergeSyncPayloads,
+  mergeStoredValue,
   validateDrivePayload,
   getSyncMeta,
   updateLastSync,
@@ -637,4 +638,61 @@ test('mergeSyncPayloads: does not mutate inputs', () => {
   mergeSyncPayloads(local, remote);
   assert.strictEqual(local.notes['2026-12-24-A'].length, 1);
   assert.strictEqual(remote.notes['2026-12-24-A'].length, 1);
+});
+
+// ============================================================
+// mergeStoredValue — two tabs sharing localStorage
+// ============================================================
+
+test('mergeStoredValue: notes added on different days in two tabs both survive', () => {
+  const base = { '2026-12-24-A': [{ id: '1', tag: null, text: 'base' }] };
+  const stored = {
+    '2026-12-24-A': [{ id: '1', tag: null, text: 'base' }],
+    '2026-12-25-A': [{ id: '2', tag: null, text: 'other tab' }],
+  };
+  const local = {
+    '2026-12-24-A': [{ id: '1', tag: null, text: 'base' }],
+    '2026-12-26-A': [{ id: '3', tag: null, text: 'this tab' }],
+  };
+  const merged = mergeStoredValue(base, stored, local);
+  assert.deepStrictEqual(Object.keys(merged).sort(), [
+    '2026-12-24-A',
+    '2026-12-25-A',
+    '2026-12-26-A',
+  ]);
+});
+
+test('mergeStoredValue: deletion in one tab is not resurrected by stale other tab', () => {
+  const base = { '2026-12-24-A': [{ id: '1', tag: null, text: 'gone' }] };
+  const stored = {};
+  const local = {
+    '2026-12-24-A': [{ id: '1', tag: null, text: 'gone' }],
+    '2026-12-27-A': [{ id: '4', tag: null, text: 'new' }],
+  };
+  const merged = mergeStoredValue(base, stored, local);
+  assert.strictEqual(merged['2026-12-24-A'], undefined);
+  assert.strictEqual(merged['2026-12-27-A'][0].text, 'new');
+});
+
+test('mergeStoredValue: same key changed in both tabs keeps latest save', () => {
+  const merged = mergeStoredValue(
+    { theme: 'light', lang: 'pl' },
+    { theme: 'dark', lang: 'pl' },
+    { theme: 'system', lang: 'uk' }
+  );
+  assert.deepStrictEqual(merged, { theme: 'system', lang: 'uk' });
+});
+
+test('mergeStoredValue: vacations added in both tabs union', () => {
+  const merged = mergeStoredValue(
+    { A: [{ from: '2026-01-05', to: '2026-01-09' }] },
+    { A: [{ from: '2026-01-05', to: '2026-01-09' }, { from: '2026-06-01', to: '2026-06-05' }] },
+    { A: [{ from: '2026-01-05', to: '2026-01-09' }, { from: '2026-09-01', to: '2026-09-05' }] }
+  );
+  assert.strictEqual(merged.A.length, 3);
+});
+
+test('mergeStoredValue: unchanged local adopts stored, unchanged stored keeps local', () => {
+  assert.deepStrictEqual(mergeStoredValue({ a: 1 }, { a: 2 }, { a: 1 }), { a: 2 });
+  assert.deepStrictEqual(mergeStoredValue({ a: 1 }, { a: 1 }, { a: 3 }), { a: 3 });
 });

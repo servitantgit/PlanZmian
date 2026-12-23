@@ -3,7 +3,30 @@
    ================================================================ */
 
 /* === PERSISTENCJA === */
+/* Last raw value this tab saw persisted per key. Two tabs share
+   localStorage; without this, a stale tab saving its whole in-memory object
+   silently overwrites the other tab's edits. persistObject() compares the
+   stored value against this snapshot and three-way merges when another tab
+   wrote in between. */
+const lastPersistedRaw = {};
+
+function rememberPersisted(key) {
+  try {
+    lastPersistedRaw[key] = localStorage.getItem(key);
+  } catch (e) {
+    lastPersistedRaw[key] = null;
+  }
+}
+
+function replaceObjectInPlace(target, source) {
+  if (!target || typeof target !== 'object') return target;
+  Object.keys(target).forEach((key) => delete target[key]);
+  if (source && typeof source === 'object') Object.assign(target, source);
+  return target;
+}
+
 function loadPrefs() {
+  rememberPersisted(LS_KEY);
   try {
     const raw = JSON.parse(localStorage.getItem(LS_KEY)) || {};
     return sanitizePrefs(raw);
@@ -267,72 +290,91 @@ function safeSetItem(key, value) {
 }
 
 /**
+ * Persist one personal-data object, merging with another tab's write when
+ * the stored value changed since this tab last saw it. The passed object is
+ * updated in place with the merged result so in-memory state matches disk.
+ * @returns {boolean} true if written
+ */
+function persistObject(key, obj, markSync) {
+  let value = obj;
+  try {
+    const storedRaw = localStorage.getItem(key);
+    if (
+      storedRaw !== null &&
+      key in lastPersistedRaw &&
+      storedRaw !== lastPersistedRaw[key] &&
+      typeof mergeStoredValue === 'function'
+    ) {
+      const base = lastPersistedRaw[key] ? JSON.parse(lastPersistedRaw[key]) : {};
+      const stored = JSON.parse(storedRaw);
+      const merged = mergeStoredValue(base, stored, obj);
+      if (merged && typeof merged === 'object' && !Array.isArray(merged)) {
+        replaceObjectInPlace(obj, merged);
+        value = obj;
+      }
+    }
+  } catch (e) {
+    console.warn('[core]', 'Multi-tab merge check failed for', key, e);
+  }
+  const raw = JSON.stringify(value);
+  if (!safeSetItem(key, raw)) return false;
+  lastPersistedRaw[key] = raw;
+  if (markSync && typeof updateLastModified === 'function') updateLastModified();
+  return true;
+}
+
+function loadStoredObject(key) {
+  rememberPersisted(key);
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+/**
  * Persist UI/prefs to localStorage.
  * @param {object} p - prefs object
  * @param {boolean} [markSync=false] - if true, mark data as unsynced (for personal fields like urlopLimits)
+ * @returns {boolean} true if written
  */
 function savePrefs(p, markSync) {
-  if (!safeSetItem(LS_KEY, JSON.stringify(p))) return;
-  if (markSync && typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(LS_KEY, p, !!markSync);
 }
 function loadNotes() {
-  try {
-    return JSON.parse(localStorage.getItem(NOTES_KEY)) || {};
-  } catch (e) {
-    return {};
-  }
+  return loadStoredObject(NOTES_KEY);
 }
 function saveNotes(n) {
-  if (!safeSetItem(NOTES_KEY, JSON.stringify(n))) return;
-  if (typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(NOTES_KEY, n, true);
 }
 function loadUrlops() {
-  try {
-    return JSON.parse(localStorage.getItem(URLOPS_KEY)) || {};
-  } catch (e) {
-    return {};
-  }
+  return loadStoredObject(URLOPS_KEY);
 }
 function saveUrlops(u) {
-  if (!safeSetItem(URLOPS_KEY, JSON.stringify(u))) return;
-  if (typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(URLOPS_KEY, u, true);
 }
 function loadCustomSchedule() {
-  try {
-    return JSON.parse(localStorage.getItem(CUSTOM_SCHEDULE_KEY)) || {};
-  } catch (e) {
-    return {};
-  }
+  return loadStoredObject(CUSTOM_SCHEDULE_KEY);
 }
 function saveCustomSchedule(s) {
-  if (!safeSetItem(CUSTOM_SCHEDULE_KEY, JSON.stringify(s))) return;
-  if (typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(CUSTOM_SCHEDULE_KEY, s, true);
 }
 function loadOvertimes() {
-  try {
-    return JSON.parse(localStorage.getItem(OVERTIMES_KEY)) || {};
-  } catch (e) {
-    return {};
-  }
+  return loadStoredObject(OVERTIMES_KEY);
 }
 function saveOvertimes(o) {
-  if (!safeSetItem(OVERTIMES_KEY, JSON.stringify(o))) return;
-  if (typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(OVERTIMES_KEY, o, true);
 }
 
 function loadFactoryDrafts() {
-  try {
-    return JSON.parse(localStorage.getItem(FACTORY_DRAFTS_KEY)) || {};
-  } catch (e) {
-    return {};
-  }
+  return loadStoredObject(FACTORY_DRAFTS_KEY);
 }
 
 function saveFactoryDrafts(drafts) {
-  if (!safeSetItem(FACTORY_DRAFTS_KEY, JSON.stringify(drafts))) return;
-  if (typeof updateLastModified === 'function') updateLastModified();
+  return persistObject(FACTORY_DRAFTS_KEY, drafts, true);
 }
- 
+
  /* === Persistent state === */
  const prefs = loadPrefs();
  const notes = loadNotes();
@@ -340,6 +382,36 @@ function saveFactoryDrafts(drafts) {
  let customSchedule = loadCustomSchedule();
  let overtimes = loadOvertimes();
  let factoryDrafts = loadFactoryDrafts();
+
+/* Another tab of this browser wrote personal data: adopt it in place so this
+   tab neither shows stale data nor overwrites it on its next save. */
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    const targets = {
+      [LS_KEY]: prefs,
+      [NOTES_KEY]: notes,
+      [URLOPS_KEY]: urlops,
+      [CUSTOM_SCHEDULE_KEY]: customSchedule,
+      [OVERTIMES_KEY]: overtimes,
+      [FACTORY_DRAFTS_KEY]: factoryDrafts,
+    };
+    if (!event || !(event.key in targets)) return;
+    lastPersistedRaw[event.key] = event.newValue;
+    let parsed = {};
+    try {
+      parsed = event.newValue ? JSON.parse(event.newValue) : {};
+    } catch (e) {
+      console.warn('[core]', 'Ignoring unparsable storage event for', event.key, e);
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
+    replaceObjectInPlace(
+      targets[event.key],
+      event.key === LS_KEY ? sanitizePrefs(parsed) : parsed
+    );
+    if (typeof refreshViews === 'function') refreshViews();
+  });
+}
 
 if (!prefs.urlopLimits) prefs.urlopLimits = {};
  ['A', 'B', 'C', 'D'].forEach((brigade) => {
