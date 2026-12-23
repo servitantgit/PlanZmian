@@ -86,6 +86,9 @@ const DRIVE_SILENT_COOLDOWN_MS = 5 * 60000;
 // a session the user just ended.
 let gDriveAuthGeneration = 0;
 let gDriveGisLoadPromise = null;
+let gDriveAutoUploadTimer = null;
+const DRIVE_AUTO_UPLOAD_DEBOUNCE_MS = 2500;
+const DRIVE_AUTO_CHECK_INTERVAL_MS = 60000;
 
 function isDriveTokenValid() {
   return !!(gDriveToken && Date.now() < gDriveTokenExpiry - 60000);
@@ -301,9 +304,11 @@ async function checkDriveRemoteStatus(force = false) {
 }
 
 /**
- * Auto-sync helper: check Drive, auto-download if safe, warn on conflict.
- * Called on page load, visibility change, and can be called manually.
- * @returns {Promise<'idle'|'up-to-date'|'downloaded'|'conflict'|'error'>}
+ * Auto-sync helper: check Drive, auto-download if safe, auto-upload local
+ * edits when Drive has not moved, warn on conflict.
+ * Called on page load, visibility change, a visible-tab interval, and can
+ * be called manually.
+ * @returns {Promise<'idle'|'up-to-date'|'downloaded'|'uploaded'|'conflict'|'error'>}
  */
 async function handleAutoSyncCheck() {
   // Manual-only mode: no background Drive checks and no silent token refresh.
@@ -329,13 +334,23 @@ async function handleAutoSyncCheck() {
 
   try {
     const remoteNewer = await checkDriveRemoteStatus(true);
+    const hasLocal =
+      typeof hasUnsyncedChanges === 'function' && hasUnsyncedChanges();
+
     if (!remoteNewer) {
+      // Auto-sync is two-way: local edits that never reached Drive (made
+      // offline, before auto mode was enabled, or while the silent token
+      // refresh was failing) upload here instead of waiting for a manual
+      // Upload tap. The upload itself re-reads the Drive copy and refuses
+      // to overwrite a changed remote without the user.
+      if (hasLocal) {
+        const ok = await uploadToDrive(false, { interactive: false });
+        updateMenuSyncStatus();
+        return ok ? 'uploaded' : 'error';
+      }
       updateMenuSyncStatus();
       return 'up-to-date';
     }
-
-    const hasLocal =
-      typeof hasUnsyncedChanges === 'function' && hasUnsyncedChanges();
 
     if (!hasLocal) {
       // Safe auto-download
@@ -393,6 +408,42 @@ async function handleAutoSyncCheck() {
 }
 
 window.handleAutoSyncCheck = handleAutoSyncCheck;
+
+/**
+ * Debounced auto-upload after a local edit (called from updateLastModified
+ * in js/personal/sync-tracking.js). This is the missing half of auto-sync:
+ * previously nothing uploaded after an edit, so a note added on the laptop
+ * stayed there until a manual Upload, and the phone had nothing to fetch.
+ * Background rules: silent token only (never a Google window), no success
+ * toast per edit, and a changed Drive copy is never overwritten — that
+ * stays a user decision in the Sync options panel.
+ */
+function scheduleDriveAutoUpload() {
+  if (!isDriveAutoSyncEnabled() || !isDriveLoggedIn()) return;
+  if (gDriveAutoUploadTimer) clearTimeout(gDriveAutoUploadTimer);
+  gDriveAutoUploadTimer = setTimeout(() => {
+    gDriveAutoUploadTimer = null;
+    if (!isDriveAutoSyncEnabled() || !isDriveLoggedIn()) return;
+    if (typeof hasUnsyncedChanges === 'function' && !hasUnsyncedChanges()) {
+      return;
+    }
+    uploadToDrive(false, { interactive: false })
+      .then((ok) => {
+        if (!ok) {
+          // Silent failure must stay visible as stale state, not vanish:
+          // the warning row is how the user learns the edit is only local.
+          gDriveCheckStale = true;
+        }
+        updateMenuSyncStatus();
+      })
+      .catch((error) => {
+        console.warn('[sync]', 'auto-upload failed', error);
+        gDriveCheckStale = true;
+        updateMenuSyncStatus();
+      });
+  }, DRIVE_AUTO_UPLOAD_DEBOUNCE_MS);
+}
+window.scheduleDriveAutoUpload = scheduleDriveAutoUpload;
 
 /** Re-render current view after Google Drive authentication. */
 function refreshAfterDriveAuth() {
@@ -1264,13 +1315,17 @@ window.openRestoreBackupModal = openRestoreBackupModal;
 window.restoreFromBackup = restoreFromBackup;
 
 /* === ZAPIS (create lub update) === */
-async function uploadToDrive(force = false) {
-  return withDriveSyncLock('upload', () => uploadToDriveLocked(force));
+async function uploadToDrive(force = false, options = {}) {
+  return withDriveSyncLock('upload', () => uploadToDriveLocked(force, options));
 }
 
-async function uploadToDriveLocked(force = false) {
-  if (!(await ensureDriveToken(true))) {
-    showToast('warn', `☁️ ${t('driveLoginRequired')}`);
+async function uploadToDriveLocked(force = false, options = {}) {
+  // Auto-uploads pass interactive:false — background work must never
+  // surface Google login UI, conflict modals or a toast per edit. Manual
+  // uploads keep the interactive path with confirmations.
+  const interactive = !options || options.interactive !== false;
+  if (!(await ensureDriveToken(interactive))) {
+    if (interactive) showToast('warn', `☁️ ${t('driveLoginRequired')}`);
     return false;
   }
 
@@ -1278,7 +1333,7 @@ async function uploadToDriveLocked(force = false) {
   // cannot be inspected, do not overwrite it blind.
   const remoteResult = await fetchDriveRemotePayloadResult();
   if (remoteResult.status === 'error') {
-    showToast('error', `☁️ ${t('driveSyncError')}`);
+    if (interactive) showToast('error', `☁️ ${t('driveSyncError')}`);
     return false;
   }
   const remotePayload = remoteResult.payload;
@@ -1306,10 +1361,20 @@ async function uploadToDriveLocked(force = false) {
       gDriveRemoteNewer = false;
       updateDriveUI();
       updateMenuSyncStatus();
-      showToast('success', `☁️ ${t('driveSaved')}`);
+      if (interactive) showToast('success', `☁️ ${t('driveSaved')}`);
       return true;
     }
     if (decision.action === 'confirm') {
+      if (!interactive) {
+        // Background upload never overwrites a Drive copy that moved
+        // since this device last synced, and never throws a modal from
+        // a timer. Warn once; the decision stays in Sync options.
+        if (!window._syncConflictWarned) {
+          window._syncConflictWarned = true;
+          showToast('warn', '⚠️ ' + t('driveSyncConflictWarn'));
+        }
+        return false;
+      }
       const confirmed = await showUploadConflictWarning();
       if (!confirmed) {
         showToast('info', t('driveUploadCancelled'));
@@ -1322,6 +1387,7 @@ async function uploadToDriveLocked(force = false) {
   // Drive copy needs its own explicit confirmation.
   const regression = await detectUploadRegression(remotePayload);
   if (regression) {
+    if (!interactive) return false;
     const confirmed = await showUploadRegressionWarning(regression);
     if (!confirmed) {
       showToast('info', t('driveUploadCancelled'));
@@ -1396,7 +1462,7 @@ async function uploadToDriveLocked(force = false) {
           err.message ||
           JSON.stringify(err) ||
           t('unknownError');
-        showToast('error', `☁️ ${t('driveCreateFileError')}: ` + errText);
+        if (interactive) showToast('error', `☁️ ${t('driveCreateFileError')}: ` + errText);
         return false;
       }
       const data = await resp.json();
@@ -1411,11 +1477,11 @@ async function uploadToDriveLocked(force = false) {
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         console.error('[SYNC] Update error:', err);
-        showToast('error', `☁️ ${t('driveUpdateFileError')}`);
+        if (interactive) showToast('error', `☁️ ${t('driveUpdateFileError')}`);
         return false;
       }
     }
-    showToast('success', `☁️ ${t('driveSaved')}`);
+    if (interactive) showToast('success', `☁️ ${t('driveSaved')}`);
     if (typeof updateLastSync === 'function') updateLastSync(nextRevision, payload);
     gDriveRemoteNewer = false;
     // Refresh remote mtime so this device is not flagged as behind
@@ -1438,7 +1504,7 @@ async function uploadToDriveLocked(force = false) {
     return true;
   } catch (e) {
     console.error('[SYNC] upload:', e);
-    showToast('error', `☁️ ${t('driveSyncError')}`);
+    if (interactive) showToast('error', `☁️ ${t('driveSyncError')}`);
     return false;
   }
 }
@@ -2657,6 +2723,30 @@ function initSync() {
       handleAutoSyncCheck();
     }
   });
+  // Phone side of the same scenario: the app may already be open and
+  // visible when the laptop uploads. Without a periodic check nothing
+  // fetched the new copy until the user hid/showed the tab or reopened
+  // the menu, so the note "was not on the phone". Visible-tab only;
+  // handleAutoSyncCheck itself gates auto mode and login.
+  window.addEventListener('focus', () => {
+    if (isDriveAutoSyncEnabled() && isDriveLoggedIn()) {
+      handleAutoSyncCheck();
+    }
+  });
+  window.addEventListener('pageshow', () => {
+    if (isDriveAutoSyncEnabled() && isDriveLoggedIn()) {
+      handleAutoSyncCheck();
+    }
+  });
+  setInterval(() => {
+    if (
+      document.visibilityState === 'visible' &&
+      isDriveAutoSyncEnabled() &&
+      isDriveLoggedIn()
+    ) {
+      handleAutoSyncCheck();
+    }
+  }, DRIVE_AUTO_CHECK_INTERVAL_MS);
 
   if (!driveFeatureOn()) {
     // Opt-out: no GIS load, no silent refresh, no auto-sync — no login popups.

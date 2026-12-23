@@ -523,6 +523,18 @@ function updateLastModified() {
   meta.lastModified = Date.now();
   meta.changeCount = (meta.changeCount || 0) + 1;
   setSyncMeta(meta);
+  // A local edit is the upload trigger in auto mode. Without this hook
+  // auto-sync was download-only: a note added on the laptop never reached
+  // Drive (and therefore the phone) until a manual upload. The scheduler
+  // lives in js/sync.js (loaded later) and re-checks auto mode, login and
+  // unsynced state before doing anything, so download-apply saves — which
+  // also pass through here — do not bounce back as uploads.
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.scheduleDriveAutoUpload === 'function'
+  ) {
+    window.scheduleDriveAutoUpload();
+  }
 }
 
 /**
@@ -799,6 +811,7 @@ if (typeof module !== 'undefined' && module.exports) {
     validateDrivePayload,
     getSyncMeta,
     setSyncMeta,
+    updateLastModified,
     updateLastSync,
     hasUnsyncedChanges,
     resetSyncMeta,
