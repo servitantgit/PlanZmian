@@ -369,7 +369,7 @@ window.translations.en = {
   faqOvertimeCat50: '+50% — regular daytime overtime',
   faqOvertimeWeekend: '🛠 Work on day off or holiday — additional option:',
   faqOvertimeWeekendDesc:
-    'On days off/holidays a different popup appears (teal color) — single field for 8-13 hours. Auto-categorization: holiday → +200%, Sunday/day off → +100%.',
+    'On days off/holidays a different popup appears (teal color) — single field for 0.5-24 hours. Auto-categorization: holiday → +200%, Sunday/day off → +100%.',
   faqOvertimeNote:
     'The cell is visually split into parts, and below it the actual working time is shown. A monthly summary also appears in the month view.',
   faqVacationTitle: '🌴 How to mark vacations and when are they counted?',
@@ -607,6 +607,7 @@ window.translations.en = {
   holidayAssumption: 'Assumption of Mary',
   holidayAllSaints: "All Saints' Day",
   holidayIndependence: 'Independence Day',
+  holidayChristmasEve: 'Christmas Eve',
   holidayChristmas1: 'Christmas',
   holidayChristmas2: 'Second Day of Christmas',
 

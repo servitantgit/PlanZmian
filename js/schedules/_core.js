@@ -208,6 +208,9 @@ function buildHolidays(year) {
     '8-15': translate('holidayAssumption', 'Wniebowzięcie NMP'),
     '11-1': translate('holidayAllSaints', 'Wszystkich Świętych'),
     '11-11': translate('holidayIndependence', 'Święto Niepodległości'),
+    ...(year >= 2025
+      ? { '12-24': translate('holidayChristmasEve', 'Wigilia Bożego Narodzenia') }
+      : {}),
     '12-25': translate('holidayChristmas1', 'Boże Narodzenie'),
     '12-26': translate('holidayChristmas2', '2. Dzień Bożego Narodzenia'),
   };

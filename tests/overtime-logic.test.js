@@ -410,3 +410,122 @@ test('decimalHoursToParts / partsToDecimalHours round-trip', () => {
   // clamp minutes
   assert.strictEqual(partsToDecimalHours(1, 99), 1 + 59 / 60);
 });
+
+// ============================================================
+// Audit 2026-12-23: summary consistency and invalid data
+// ============================================================
+
+const { summarizeOvertimeDays } = require('../js/overtime-logic.js');
+
+test('categorizeOvertime: Christmas Eve is a holiday from 2025, not before', () => {
+  assert.deepStrictEqual(categorizeOvertime(2026, 12, 24, null, 'weekend', 8), {
+    h50: 0,
+    h100: 0,
+    h200: 8,
+  });
+  assert.deepStrictEqual(categorizeOvertime(2024, 12, 24, null, 'weekend', 8), {
+    h50: 0,
+    h100: 8,
+    h200: 0,
+  });
+});
+
+test('categorizeOvertime: invalid hours or missing shift never crash or go negative', () => {
+  assert.deepStrictEqual(categorizeOvertime(2026, 5, 1, 'R', 'po', -2), {
+    h50: 0,
+    h100: 0,
+    h200: 0,
+  });
+  assert.deepStrictEqual(categorizeOvertime(2026, 3, 4, '', 'po', 2), {
+    h50: 0,
+    h100: 0,
+    h200: 0,
+  });
+  assert.deepStrictEqual(categorizeOvertime(2026, 3, 4, 'R', 'po', NaN), {
+    h50: 0,
+    h100: 0,
+    h200: 0,
+  });
+});
+
+test('summarizeOvertimeDays: added Saturday shift equals 8 weekend hours', () => {
+  const added = summarizeOvertimeDays(2026, 1, [
+    { day: 3, shift: 'R', factoryShift: '', onVacation: false, overtimes: {} },
+  ]);
+  const hoursOnly = summarizeOvertimeDays(2026, 1, [
+    {
+      day: 3,
+      shift: '',
+      factoryShift: '',
+      onVacation: false,
+      overtimes: { weekend: { hours: 8 } },
+    },
+  ]);
+  assert.deepStrictEqual(added, { h50: 0, h100: 8, h200: 0, count: 1 });
+  assert.deepStrictEqual(added, hoursOnly);
+});
+
+test('summarizeOvertimeDays: added weekday day-off shift is +100%, holiday +200%', () => {
+  assert.deepStrictEqual(
+    summarizeOvertimeDays(2026, 3, [
+      { day: 4, shift: 'P', factoryShift: 'W', onVacation: false, overtimes: {} },
+    ]),
+    { h50: 0, h100: 8, h200: 0, count: 1 }
+  );
+  assert.deepStrictEqual(
+    summarizeOvertimeDays(2026, 12, [
+      { day: 24, shift: 'R', factoryShift: '', onVacation: false, overtimes: {} },
+    ]),
+    { h50: 0, h100: 0, h200: 8, count: 1 }
+  );
+});
+
+test('summarizeOvertimeDays: vacation and stale przed/po without shift are excluded', () => {
+  const result = summarizeOvertimeDays(2026, 3, [
+    {
+      day: 4,
+      shift: 'R',
+      factoryShift: 'R',
+      onVacation: true,
+      overtimes: { przed: { hours: 2 }, weekend: { hours: 8 } },
+    },
+    {
+      day: 5,
+      shift: '',
+      factoryShift: '',
+      onVacation: false,
+      overtimes: { po: { hours: 2 } },
+    },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 0, h200: 0, count: 0 });
+});
+
+test('summarizeOvertimeDays: weekend hours prevent added-shift double count', () => {
+  const result = summarizeOvertimeDays(2026, 1, [
+    {
+      day: 4,
+      shift: 'R',
+      factoryShift: '',
+      onVacation: false,
+      overtimes: { weekend: { hours: 5 } },
+    },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 5, h200: 0, count: 1 });
+});
+
+test('summarizeOvertimeDays: corrupt hours are ignored', () => {
+  const result = summarizeOvertimeDays(2026, 3, [
+    {
+      day: 4,
+      shift: 'R',
+      factoryShift: 'R',
+      onVacation: false,
+      overtimes: {
+        przed: { hours: -2 },
+        po: { hours: 'x' },
+        weekend: { hours: 99 },
+      },
+    },
+  ]);
+  assert.deepStrictEqual(result, { h50: 0, h100: 0, h200: 0, count: 0 });
+});

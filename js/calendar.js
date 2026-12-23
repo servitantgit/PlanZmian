@@ -536,8 +536,12 @@ function updateOvertimePreview(hours) {
 function saveOvertimeFromModal() {
   if (!otModalContext) return;
   const hours = getSelectedHours();
-  if (!hours || hours <= 0) {
-    showToast('error', t('otSelectHours'));
+  if (
+    typeof isValidPrzedPoDuration === 'function'
+      ? !isValidPrzedPoDuration(hours)
+      : !hours || hours <= 0 || hours > 5
+  ) {
+    showToast('error', t('addShiftHoursInvalid'));
     return;
   }
   const note = document.getElementById('otNote').value.trim();

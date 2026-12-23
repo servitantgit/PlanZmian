@@ -66,11 +66,13 @@ test('buildHolidays: calculates Easter for 2025 (April 20)', () => {
   assert.ok(h['4-20'], 'Easter 2025 should be April 20');
 });
 
-test('buildHolidays: includes 13 total holidays for 2026', () => {
+test('buildHolidays: includes 14 total holidays for 2026', () => {
   const h = buildHolidays(2026);
   const count = Object.keys(h).length;
-  // 9 fixed + Easter + Easter Monday + Pentecost + Corpus Christi = 13
-  assert.strictEqual(count, 13, 'Expected 13 holidays, got ' + count);
+  // 10 fixed (incl. Christmas Eve since 2025) + 4 Easter-derived = 14
+  assert.strictEqual(count, 14, 'Expected 14 holidays, got ' + count);
+  assert.ok(h['12-24'], 'Christmas Eve 2026 should be a holiday');
+  assert.strictEqual(buildHolidays(2024)['12-24'], undefined);
 });
 
 test('buildHolidays: same year returns same result (deterministic)', () => {

@@ -23,6 +23,14 @@ const overtimeCore =
  * @returns {object} - { h50, h100, h200 }
  */
 function categorizeOvertime(year, month, day, shift, position, hours) {
+  const numericHours = Number(hours);
+  if (!Number.isFinite(numericHours) || numericHours <= 0) {
+    return { h50: 0, h100: 0, h200: 0 };
+  }
+  hours = numericHours;
+  if (position !== 'weekend' && !['R', 'P', 'N'].includes(shift)) {
+    return { h50: 0, h100: 0, h200: 0 };
+  }
   const yHolidays = (overtimeCore ? overtimeCore.buildHolidays : buildHolidays)(year);
   const isHoliday = !!yHolidays[month + '-' + day];
   const dow = new Date(year, month - 1, day).getDay();
@@ -64,6 +72,56 @@ function categorizeOvertime(year, month, day, shift, position, hours) {
 }
 
 /**
+ * Pure monthly summary. Days are supplied by core.js so this stays testable
+ * without DOM/localStorage. An added full shift on a factory-free day uses
+ * the same rate as recording those 8 hours in the weekend slot: holiday
+ * +200%, every other factory-free day +100%.
+ */
+function summarizeOvertimeDays(year, month, days) {
+  const total = { h50: 0, h100: 0, h200: 0, count: 0 };
+  const yHolidays = (overtimeCore ? overtimeCore.buildHolidays : buildHolidays)(year);
+  const add = (cat) => {
+    total.h50 += cat.h50;
+    total.h100 += cat.h100;
+    total.h200 += cat.h200;
+    total.count++;
+  };
+  const validHours = (entry, max) => {
+    const hours = entry && Number(entry.hours);
+    return Number.isFinite(hours) && hours > 0 && hours <= max ? hours : null;
+  };
+
+  for (const entry of Array.isArray(days) ? days : []) {
+    if (!entry || entry.onVacation) continue;
+    const ot = entry.overtimes || {};
+    const hasShift = ['R', 'P', 'N'].includes(entry.shift);
+
+    if (hasShift) {
+      for (const position of ['przed', 'po']) {
+        const hours = validHours(ot[position], 24);
+        if (hours !== null) {
+          add(categorizeOvertime(year, month, entry.day, entry.shift, position, hours));
+        }
+      }
+    }
+
+    const weekendHours = validHours(ot.weekend, 24);
+    if (weekendHours !== null && weekendHours >= 0.5) {
+      add(categorizeOvertime(year, month, entry.day, null, 'weekend', weekendHours));
+      continue;
+    }
+
+    const factoryFree = !['R', 'P', 'N'].includes(entry.factoryShift);
+    if (hasShift && factoryFree) {
+      if (yHolidays[month + '-' + entry.day]) total.h200 += 8;
+      else total.h100 += 8;
+      total.count++;
+    }
+  }
+  return total;
+}
+
+/**
  * Calculates start/end time of overtime based on shift and position.
  * @param {string} shift - 'R', 'P', 'N'
  * @param {string} position - 'przed' or 'po'
@@ -71,6 +129,10 @@ function categorizeOvertime(year, month, day, shift, position, hours) {
  * @returns {object} - { from, to }
  */
 function calcOvertimeTime(shift, position, hours) {
+  if (!['R', 'P', 'N'].includes(shift) || !Number.isFinite(Number(hours)) || Number(hours) < 0) {
+    return { from: 0, to: 0 };
+  }
+  hours = Number(hours);
   const [start, end] = (overtimeCore ? overtimeCore.shiftHours : shiftHours)[shift];
   let from, to;
   if (position === 'przed') {
@@ -86,5 +148,5 @@ function calcOvertimeTime(shift, position, hours) {
 
 // Node.js export (for tests)
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { categorizeOvertime, calcOvertimeTime };
+  module.exports = { categorizeOvertime, calcOvertimeTime, summarizeOvertimeDays };
 }
