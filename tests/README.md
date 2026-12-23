@@ -136,9 +136,19 @@ Pure modules only (no DOM / no Google API):
 
 | File | Module under test |
 |------|-------------------|
+| `admin-api.test.js` | admin schedule API (atomic PUT, history, rollback) |
+| `drive-auto-upload.test.js` | auto-sync upload trigger and conflict guard |
+| `drive-token-prompt.test.js` | background token refresh never shows Google UI |
+| `duration.test.js` | `js/duration.js` |
+| `fallback-2027.test.js` | bundled 2027 schedule completeness |
 | `notes-tracking.test.js` | `js/personal/notes-tracking.js` |
 | `overtime-logic.test.js` | `js/overtime-logic.js` |
+| `remote-schedule.test.js` | `js/schedules/remote.js` |
 | `schedules-core.test.js` | `js/schedules/_core.js` |
+| `seed-schedule.test.js` | seed migration data |
+| `service-worker.test.js` | atomic precache contract in `sw.js` |
+| `storage-quota.test.js` | quota rollback and migration retry |
 | `sync-tracking.test.js` | `js/personal/sync-tracking.js` (incl. fingerprint stability) |
+| `token-storage.test.js` | Drive token session storage |
 
 Run: `node tests/run.js` (Node 18+).

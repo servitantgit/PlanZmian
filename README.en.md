@@ -31,7 +31,7 @@ A PWA for managing shift schedules of 4 brigades working a 3-shift system (Morni
 - 🔄 **Auto-update** — automatic new-version notice, applied with one click
 - 🔗 **Contextual sharing** — a link to exactly the view you are looking at
 - 📥 **.ics export** to your calendar, **printing**
-- ☁️ **Google Drive** — optional backup/sync (off by default; enable in Settings → Privacy)
+- ☁️ **Google Drive** — optional backup/sync (off by default; enable in the Drive card in the side menu)
 
 ## 📸 Screenshots
 

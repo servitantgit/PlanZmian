@@ -1,8 +1,8 @@
 # AGENT.md — Plan Zmian engineering rules
 
 **Status:** mandatory
-**Updated:** 2026-11-29
-**Project state (verified against `main`, 2026-11-29):** Cloudflare D1 is the public factory-schedule source of truth; public read and admin Publish (Phases 1, 1.5 and 2) are implemented. Static `gillette/YYYY.js` remains the offline / empty-DB fallback. Phase 3 history list and rollback UI/API are implemented. Personal Google Drive sync remains client-side and separate.
+**Updated:** 2026-12-23
+**Project state (verified against `main`, 2026-12-23):** Cloudflare D1 is the public factory-schedule source of truth; public read and admin Publish (Phases 1, 1.5 and 2) are implemented. Static `gillette/YYYY.js` remains the offline / empty-DB fallback. Phase 3 history list and rollback UI/API are implemented. Personal Google Drive sync remains client-side and separate.
 **Owner language:** Ukrainian
 **Primary UI language:** Polish
 
@@ -75,9 +75,9 @@ These areas were manually repaired after the large refactor and must not be rede
 - `prefs.uiMode` default detection logic;
 - `sanitizePrefs()` schema validation logic in `js/core.js`;
 - privacy auto-disable when switching Advanced → Simple;
-- Drive silent token refresh flow (`ensureDriveToken`, `trySilentDriveRefresh`, `scheduleDriveTokenRefresh`) — do not reintroduce "no auto OAuth";
+- Drive silent token refresh flow (`ensureDriveToken`, `trySilentDriveRefresh`, `scheduleDriveTokenRefresh`) — background refresh is `prompt: 'none'` only; a Google sign-in window may appear only after an explicit user action, never from auto-sync;
 - `prefs.driveEnabled` opt-in gate (`isDriveFeatureEnabled()`): when false, do not load GIS, request tokens, or show Google login UI; default false for new users, true if an existing Drive session is detected;
-- `handleAutoSyncCheck()` conflict verification order (fingerprint reconcile, then revision compare, before warning the user);
+- Auto-sync is bidirectional: local edits upload automatically (debounced), remote checks run at startup/focus/`online`/periodically while open. Background sync never overwrites a copy changed by another device and never shows a Google window; a true conflict is resolved in the Drive panel (merge both / keep this device / take Drive). Upload over a newer/different remote needs explicit confirmation; unreadable remote stops upload (no fail-open);
 - `revision` field in the Drive sync payload and `meta.revision` in `gillette_sync_meta` — only ever advances, never regress it;
 - unified `notes[key]` array format (`{id, tag, text}`, tag null/'before'/'after'/'weekend') — do not reintroduce separate per-position note fields on `overtimes[key]`;
 - `openDriveSyncOptionsPanel()`, `bindDriveSyncOptionsPanel()`, `renderDriveSyncOptionsDiff()` in `js/sync.js` — the single Drive management UI; do not add duplicate Drive controls elsewhere;
@@ -175,38 +175,39 @@ The actual order in `index.html` is authoritative. Expected current order:
 ### JavaScript load order
 
 The actual order in `index.html` is authoritative. Current order on
-2026-11-29:
+2026-12-23:
 
 1. `js/duration.js`
 2. `js/schedules/_core.js`
 3. `js/schedules/_registry.js`
 4. `js/schedules/gillette/metadata.js`
 5. `js/schedules/gillette/2026.js`
-6. `js/schedules/remote.js`
-7. `js/personal/sync-tracking.js`
-8. `js/personal/notes-tracking.js`
-9. `js/overtime-logic.js`
-10. `js/core.js`
-11. `js/ui.js`
-12. `js/edit.js`
-13. `js/dashboard.js`
-14. `js/smart-popup.js`
-15. `js/calendar.js`
-16. `js/views.js`
-17. `js/actions.js`
-18. `js/pwa.js`
-19. `js/sync.js`
-20. `js/admin.js`
-21. `js/i18n/pl.js`
-22. `js/i18n/en.js`
-23. `js/i18n/uk.js`
-24. `js/i18n/i18n.js`
-25. `js/personalization.js`
-26. `js/app-shell.js`
-27. `js/settings.js`
-28. `js/admin-center.js`
-29. `js/notes-view.js`
-30. `js/main.js`
+6. `js/schedules/gillette/2027.js`
+7. `js/schedules/remote.js`
+8. `js/personal/sync-tracking.js`
+9. `js/personal/notes-tracking.js`
+10. `js/overtime-logic.js`
+11. `js/core.js`
+12. `js/ui.js`
+13. `js/edit.js`
+14. `js/dashboard.js`
+15. `js/smart-popup.js`
+16. `js/calendar.js`
+17. `js/views.js`
+18. `js/actions.js`
+19. `js/pwa.js`
+20. `js/sync.js`
+21. `js/admin.js`
+22. `js/i18n/pl.js`
+23. `js/i18n/en.js`
+24. `js/i18n/uk.js`
+25. `js/i18n/i18n.js`
+26. `js/personalization.js`
+27. `js/app-shell.js`
+28. `js/settings.js`
+29. `js/admin-center.js`
+30. `js/notes-view.js`
+31. `js/main.js`
 
 `js/duration.js` must load before modules that use its duration helpers.
 `js/schedules/remote.js` must load after the static schedule fallback and

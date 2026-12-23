@@ -49,31 +49,32 @@ The script order in `index.html` is significant. Current order:
 3. `js/schedules/_registry.js`
 4. `js/schedules/gillette/metadata.js`
 5. `js/schedules/gillette/2026.js`
-6. `js/schedules/remote.js`
-7. `js/personal/sync-tracking.js`
-8. `js/personal/notes-tracking.js`
-9. `js/overtime-logic.js`
-10. `js/core.js`
-11. `js/ui.js`
-12. `js/edit.js`
-13. `js/dashboard.js`
-14. `js/smart-popup.js`
-15. `js/calendar.js`
-16. `js/views.js`
-17. `js/actions.js`
-18. `js/pwa.js`
-19. `js/sync.js`
-20. `js/admin.js`
-21. `js/i18n/pl.js`
-22. `js/i18n/en.js`
-23. `js/i18n/uk.js`
-24. `js/i18n/i18n.js`
-25. `js/personalization.js`
-26. `js/app-shell.js`
-27. `js/settings.js`
-28. `js/admin-center.js`
-29. `js/notes-view.js`
-30. `js/main.js`
+6. `js/schedules/gillette/2027.js`
+7. `js/schedules/remote.js`
+8. `js/personal/sync-tracking.js`
+9. `js/personal/notes-tracking.js`
+10. `js/overtime-logic.js`
+11. `js/core.js`
+12. `js/ui.js`
+13. `js/edit.js`
+14. `js/dashboard.js`
+15. `js/smart-popup.js`
+16. `js/calendar.js`
+17. `js/views.js`
+18. `js/actions.js`
+19. `js/pwa.js`
+20. `js/sync.js`
+21. `js/admin.js`
+22. `js/i18n/pl.js`
+23. `js/i18n/en.js`
+24. `js/i18n/uk.js`
+25. `js/i18n/i18n.js`
+26. `js/personalization.js`
+27. `js/app-shell.js`
+28. `js/settings.js`
+29. `js/admin-center.js`
+30. `js/notes-view.js`
+31. `js/main.js`
 
 `js/duration.js` must load before modules that use its duration helpers.
 `js/schedules/remote.js` loads after the static schedule fallback and before
@@ -302,7 +303,12 @@ Example:
 Three position slots:
 - `przed` — overtime BEFORE a scheduled shift (requires the day to have a shift)
 - `po` — overtime AFTER a scheduled shift (requires the day to have a shift)
-- `weekend` — N hours of work on a day WITHOUT a factory shift for this brigade (0.5-24 hours, no shift required). Categorized as +200% (holiday), +100% (Sunday/Saturday/weekday day-off). UI provides mutually exclusive choice between adding a full R/P/N shift and recording weekend hours.
+- `weekend` — N hours of work on a day WITHOUT a factory shift for this brigade (0.5-24 hours, no shift required). Categorized as +200% (state holiday), +100% (any other free day). UI provides mutually exclusive choice between adding a full R/P/N shift and recording weekend hours.
+
+An added full R/P/N shift on a free day is overtime at the same rates
+(+100% free day, +200% state holiday; Christmas Eve is a state holiday from
+2025). Night work crossing midnight into/out of a holiday is split by actual
+clock minutes. Overtime during vacation does not enter the monthly summary.
 
 Overtime notes are stored in the unified notes[] list with tags:
 - `before` — note attached to overtime.przed
@@ -567,7 +573,7 @@ application.
 Access tokens are short-lived, typically around one hour.
 A static GitHub Pages application has no secure server-side location for a
 long-lived Google refresh token.
-Silent refresh uses prompt: '' where permitted by Google and the browser.
+Background refresh uses `prompt: 'none'` with the known account as `login_hint`: Google must not show sign-in or consent screens in the background, only return an error. Interactive Google UI appears only after an explicit user action.
 Interactive Google UI is used only when an explicit user action needs Drive
 access and silent refresh cannot succeed.
 The OAuth consent screen should remain in Google Cloud production status. This
@@ -588,26 +594,36 @@ require interaction if silent refresh is unavailable. A custom domain or paid
 hosting does not remove the normal Google access-token lifetime.
 
 6.3 Automatic Drive Mode
-When both driveEnabled and driveAutoSync are true:
+When both driveEnabled and driveAutoSync are true, sync runs in BOTH
+directions without user action and without Google sign-in windows:
 
-the app can schedule a silent refresh about five minutes before expiry;
-the app can check Drive at startup;
-the app can check Drive after returning to a visible tab or PWA;
-side-menu opening can trigger a status check;
-remote data can auto-download when there are no local unsynced changes.
+- a local edit uploads to Drive automatically (debounced, quiet);
+- the app checks Drive at startup, on visibility/focus return, on `online`,
+  and periodically (about once a minute) while open, and auto-downloads a
+  newer remote copy when there are no local unsynced changes;
+- token refresh is silent (`prompt: 'none'`); a failed background attempt
+  backs off instead of retrying on every trigger;
+- if the other device changed Drive meanwhile, background sync never
+  overwrites it: it warns once and leaves resolution to the user.
 6.4 Conflict Handling
-Drive synchronization is not a CRDT and does not perform a full three-way
-merge.
+Drive synchronization is not a CRDT. Conflict detection is by content
+(fingerprint + monotonic revision), not by record counts or device clocks.
 
-The app uses:
+Safety rules (PR #7): a stale device never silently overwrites a newer Drive
+copy — upload over a different/newer remote requires explicit confirmation,
+and an unreadable remote stops the upload instead of failing open. Edits made
+during an upload are not marked synced (the fingerprint is of the payload
+actually sent). A partial/corrupt download is rejected or left unsynced,
+never marked synchronized. Restore from backup is shown as unsynced until
+uploaded. Upload/download/restore are mutually exclusive (one lock). Logout
+clears sync metadata so the next account does not inherit it.
 
-Drive modifiedTime as a cheap initial signal.
-Stable fingerprints to detect identical local/remote data.
-Monotonic payload revision counters to reduce false conflicts caused by
-device clock skew.
-When both local and remote data truly changed, the user resolves the conflict
-through the sync modal by choosing Upload or Download. This is effectively
-last-write-wins after user confirmation.
+When both sides truly changed, the Drive panel offers three resolutions
+(PR #11): **merge both copies** (notes, vacations and overtime from both
+devices are kept; same note id with different text keeps both; overtime
+collision keeps the larger hours), keep this device, or take the Drive copy.
+The replaced copy goes to backups first. Known limit: a note deleted on one
+device can return after a merge — the safe side without a shared base.
 
 ### 6.5 Drive UX — Single Entry Point (v4.1+)
 
@@ -677,6 +693,10 @@ because it does not depend on the build command being configured correctly.
 Everything else (icons, images, fonts) is CACHE FIRST with background
 revalidation. /api/* is never served stale; /api/admin/* is never cached.
 
+Install precaches the app shell atomically: if any shell JS/CSS fails to
+cache, the new worker does not activate and the previous complete cache
+stays, so a partial download cannot break offline start (PR #14).
+
 Additional rules:
 
 Preserve the unsupported-protocol filter in the fetch handler.
@@ -700,8 +720,8 @@ Or run the unit-test runner directly:
 node tests/run.js
 
 The package declares Node.js >=20; GitHub Actions currently runs Node.js 22.
-The workflow runs smoke checks and unit tests. ESLint is a separate
-`continue-on-error` step, so lint findings do not fail the workflow.
+The workflow runs smoke checks, unit tests, the i18n audit and ESLint as
+mandatory steps with pinned tool versions (lockfile); a failure fails CI.
 
 Run translation audit:
 
@@ -711,17 +731,24 @@ Check JavaScript syntax:
 node --check js/dashboard.js
 node --check js/sync.js
 node --check js/settings.js
-The test suites cover pure logic only:
+The test suites cover pure logic plus the sync/storage/service-worker
+contracts that can be exercised without a browser:
 
+tests/admin-api.test.js
+tests/drive-auto-upload.test.js
+tests/drive-token-prompt.test.js
 tests/duration.test.js
+tests/fallback-2027.test.js
 tests/notes-tracking.test.js
 tests/overtime-logic.test.js
-tests/schedules-core.test.js
-tests/sync-tracking.test.js
 tests/remote-schedule.test.js
+tests/schedules-core.test.js
 tests/seed-schedule.test.js
-Browser UI, Google OAuth, localStorage integration, and Service Worker behavior
-require manual testing.
+tests/service-worker.test.js
+tests/storage-quota.test.js
+tests/sync-tracking.test.js
+tests/token-storage.test.js
+Live Google OAuth and two-device scenarios still require manual testing.
 
 Note when editing test files: a test() callback truncated mid-body registers
 successfully but never runs, and node:test then reports every following test
@@ -763,7 +790,7 @@ path changed with it. The pre-rename URL (…/Graffik/) returns 404; only
 
 12. Current Limitations
 State is global across classic scripts.
-Google Drive sync does not perform a full field-level merge.
+Google Drive sync merge is record-level, not a CRDT; deletions can return after a merge.
 Google access tokens have limited lifetimes.
 Browser/PWA background execution is not reliable for scheduled activity.
 An installed PWA cannot be moved to a new domain — users must delete it and

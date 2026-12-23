@@ -6,6 +6,12 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Drive sync no longer loses data silently (PR #7, #8, #10, #11).** A stale device cannot overwrite a newer Drive copy without explicit confirmation; an unreadable remote stops upload; edits during upload are not marked synced; partial downloads are not marked synchronized; restore shows as unsynced; upload/download/restore are mutually exclusive; logout clears sync metadata. Background token refresh uses `prompt: 'none'`, so auto-sync no longer pops the Google sign-in window. Auto-sync now also uploads local edits (it previously only downloaded) and checks Drive periodically while open. A true conflict is resolved in the Drive panel: merge both copies, keep this device, or take the Drive copy.
+- **Overtime on free days and holidays (PR #9).** An added full shift on a free day counts +100%, work on a state holiday +200% (Christmas Eve included from 2025), night work crossing midnight into/out of a holiday is split by actual clock minutes, and overtime during vacation no longer enters the monthly summary.
+- **Two tabs, storage quota, offline cache (PR #12, #13, #14).** Tabs merge instead of overwriting each other; a failed storage write rolls back in-memory state and migrations retry; the service worker precaches the app shell atomically and keeps the previous complete cache on failure.
+
 ### Privacy
 
 - Updated the privacy policy in Ukrainian, English, and Polish to disclose the standard Umami Cloud page-view analytics, the categories of technical data processed, the pseudonymous visitor identifier and transient IP processing, and links to Umami's privacy and metric documentation. Corrected the description of third-party services; no application tracking configuration was changed.
