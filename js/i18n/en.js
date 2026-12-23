@@ -808,6 +808,16 @@ window.translations.en = {
   driveSyncColumnRemote: 'Drive',
   driveSyncColumnDiff: 'Diff',
   driveSyncUnsyncedShort: '{count} unsynced changes',
+  driveConflictTitle: 'Sync conflict',
+  driveConflictBody: 'This device and Drive both changed since the last sync. Choose what to do — nothing is overwritten until you decide.',
+  driveConflictMerge: 'Merge both copies',
+  driveConflictMergeDesc: 'Notes, vacations and overtime from both devices are kept. Recommended.',
+  driveConflictMine: 'Keep this device',
+  driveConflictMineDesc: 'The Drive copy is replaced by this device. The old Drive copy goes to backups.',
+  driveConflictTheirs: 'Take Drive copy',
+  driveConflictTheirsDesc: 'This device is replaced by the Drive copy. The local copy goes to backups first.',
+  driveConflictMerged: 'Copies merged and uploaded to Drive',
+  driveConflictMergeError: 'Could not read the Drive copy to merge',
 
   // === SHARE AND EXPORT ===
   shareCenterTitle: 'Share',

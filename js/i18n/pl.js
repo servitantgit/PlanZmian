@@ -809,6 +809,16 @@ window.translations.pl = {
   driveSyncColumnRemote: 'Drive',
   driveSyncColumnDiff: 'Różnica',
   driveSyncUnsyncedShort: '{count} niezsynchronizowanych zmian',
+  driveConflictTitle: 'Konflikt synchronizacji',
+  driveConflictBody: 'To urządzenie i Drive zmieniły się od ostatniej synchronizacji. Wybierz, co zrobić — nic nie zostanie nadpisane, dopóki nie zdecydujesz.',
+  driveConflictMerge: 'Połącz obie kopie',
+  driveConflictMergeDesc: 'Notatki, urlopy i nadgodziny z obu urządzeń zostaną zachowane. Zalecane.',
+  driveConflictMine: 'Zostaw to urządzenie',
+  driveConflictMineDesc: 'Kopia na Drive zostanie zastąpiona tym urządzeniem. Stara kopia Drive trafi do kopii zapasowych.',
+  driveConflictTheirs: 'Weź kopię z Drive',
+  driveConflictTheirsDesc: 'To urządzenie zostanie zastąpione kopią z Drive. Lokalna kopia najpierw trafi do kopii zapasowych.',
+  driveConflictMerged: 'Kopie połączono i wysłano na Drive',
+  driveConflictMergeError: 'Nie udało się odczytać kopii Drive do połączenia',
 
   // === SHARE AND EXPORT ===
   shareCenterTitle: 'Udostępnianie',

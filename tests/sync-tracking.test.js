@@ -384,6 +384,8 @@ test('getPersonalShiftOverrides: invalid shiftOverrides are normalized away', ()
 
 const {
   decideDriveUpload,
+  detectSyncConflict,
+  mergeSyncPayloads,
   validateDrivePayload,
   getSyncMeta,
   updateLastSync,
@@ -543,4 +545,96 @@ test('resetSyncMeta: logout leaves no inherited sync state', () => {
   resetSyncMeta();
   assert.strictEqual(store.has('gillette_sync_meta'), false);
   assert.strictEqual(getSyncMeta().revision, 0);
+});
+
+// ============================================================
+// detectSyncConflict / mergeSyncPayloads — conflict resolution
+// ============================================================
+
+test('detectSyncConflict: both changed since sync base is a conflict', () => {
+  assert.strictEqual(detectSyncConflict({
+    localFingerprint: 'v1-local',
+    remoteFingerprint: 'v1-remote',
+    syncedFingerprint: 'v1-base',
+    hasLocalChanges: true,
+  }), true);
+});
+
+test('detectSyncConflict: remote still at sync base is not a conflict', () => {
+  assert.strictEqual(detectSyncConflict({
+    localFingerprint: 'v1-local',
+    remoteFingerprint: 'v1-base',
+    syncedFingerprint: 'v1-base',
+    hasLocalChanges: true,
+  }), false);
+});
+
+test('detectSyncConflict: identical copies are not a conflict', () => {
+  assert.strictEqual(detectSyncConflict({
+    localFingerprint: 'v1-same',
+    remoteFingerprint: 'v1-same',
+    syncedFingerprint: 'v1-base',
+    hasLocalChanges: true,
+  }), false);
+});
+
+test('mergeSyncPayloads: notes on different days from both devices survive', () => {
+  const local = { notes: { '2026-12-24-A': [{ id: 'l1', tag: null, text: 'laptop' }] } };
+  const remote = { notes: { '2026-12-25-A': [{ id: 'r1', tag: null, text: 'phone' }] } };
+  const merged = mergeSyncPayloads(local, remote);
+  assert.strictEqual(merged.notes['2026-12-24-A'][0].text, 'laptop');
+  assert.strictEqual(merged.notes['2026-12-25-A'][0].text, 'phone');
+});
+
+test('mergeSyncPayloads: notes on the same day union without duplicates', () => {
+  const shared = { id: 's1', tag: null, text: 'shared' };
+  const local = { notes: { '2026-12-24-A': [shared, { id: 'l1', tag: null, text: 'laptop' }] } };
+  const remote = { notes: { '2026-12-24-A': [shared, { id: 'r1', tag: 'before', text: 'phone' }] } };
+  const merged = mergeSyncPayloads(local, remote);
+  assert.deepStrictEqual(
+    merged.notes['2026-12-24-A'].map((n) => n.text).sort(),
+    ['laptop', 'phone', 'shared']
+  );
+});
+
+test('mergeSyncPayloads: same note id with different text keeps both', () => {
+  const local = { notes: { '2026-12-24-A': [{ id: 'x', tag: null, text: 'mine' }] } };
+  const remote = { notes: { '2026-12-24-A': [{ id: 'x', tag: null, text: 'theirs' }] } };
+  const merged = mergeSyncPayloads(local, remote);
+  assert.strictEqual(merged.notes['2026-12-24-A'].length, 2);
+  assert.notStrictEqual(
+    merged.notes['2026-12-24-A'][0].id,
+    merged.notes['2026-12-24-A'][1].id
+  );
+});
+
+test('mergeSyncPayloads: overtime unions per position, clash keeps larger', () => {
+  const local = { overtimes: { '2026-12-24': { przed: 2 } } };
+  const remote = { overtimes: { '2026-12-24': { przed: 3, po: 1 }, '2026-12-25': { weekend: 8 } } };
+  const merged = mergeSyncPayloads(local, remote);
+  assert.deepStrictEqual(merged.overtimes['2026-12-24'], { przed: 3, po: 1 });
+  assert.deepStrictEqual(merged.overtimes['2026-12-25'], { weekend: 8 });
+});
+
+test('mergeSyncPayloads: vacations union, custom shift clash keeps local', () => {
+  const local = {
+    urlops: { A: [{ from: '2026-01-05', to: '2026-01-09' }] },
+    shiftOverrides: { '2026-1-A-15': 'R' },
+  };
+  const remote = {
+    urlops: { A: [{ from: '2026-01-05', to: '2026-01-09' }, { from: '2026-06-01', to: '2026-06-05' }] },
+    shiftOverrides: { '2026-1-A-15': 'N', '2026-1-A-16': 'P' },
+  };
+  const merged = mergeSyncPayloads(local, remote);
+  assert.strictEqual(merged.urlops.A.length, 2);
+  assert.strictEqual(merged.shiftOverrides['2026-1-A-15'], 'R');
+  assert.strictEqual(merged.shiftOverrides['2026-1-A-16'], 'P');
+});
+
+test('mergeSyncPayloads: does not mutate inputs', () => {
+  const local = { notes: { '2026-12-24-A': [{ id: 'l1', tag: null, text: 'laptop' }] } };
+  const remote = { notes: { '2026-12-24-A': [{ id: 'r1', tag: null, text: 'phone' }] } };
+  mergeSyncPayloads(local, remote);
+  assert.strictEqual(local.notes['2026-12-24-A'].length, 1);
+  assert.strictEqual(remote.notes['2026-12-24-A'].length, 1);
 });

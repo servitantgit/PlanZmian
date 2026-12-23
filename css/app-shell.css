@@ -1756,6 +1756,51 @@ body.ui-mode-simple .advanced-only {
   color: var(--text-muted);
 }
 
+/* --- Conflict resolution --- */
+.dso-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--bg-controls);
+  border: 1px solid var(--text-header);
+  border-radius: 12px;
+}
+
+.dso-conflict-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.dso-conflict-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.dso-conflict-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dso-conflict-actions .modal-btn {
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.dso-conflict-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  padding: 0 2px 6px;
+}
+
 /* --- Mode selector (radio-styled rows) --- */
 .dso-mode-list {
   display: flex;
