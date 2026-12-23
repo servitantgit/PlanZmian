@@ -6,6 +6,8 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/).
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-23
+
 ### Fixed
 
 - **Drive sync no longer loses data silently (PR #7, #8, #10, #11).** A stale device cannot overwrite a newer Drive copy without explicit confirmation; an unreadable remote stops upload; edits during upload are not marked synced; partial downloads are not marked synchronized; restore shows as unsynced; upload/download/restore are mutually exclusive; logout clears sync metadata. Background token refresh uses `prompt: 'none'`, so auto-sync no longer pops the Google sign-in window. Auto-sync now also uploads local edits (it previously only downloaded) and checks Drive periodically while open. A true conflict is resolved in the Drive panel: merge both copies, keep this device, or take the Drive copy.
@@ -341,7 +343,8 @@ Consolidates months of accumulated improvements around the v4.0 UI shell refacto
 
 Historia wcześniejszych wersji nie była śledzona.
 
-[Unreleased]: https://github.com/servitantgit/PlanZmian/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/servitantgit/PlanZmian/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v4.1.0
 [4.0.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v4.0.0
 [3.7.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v3.7.0
 [3.6.2]: https://github.com/servitantgit/PlanZmian/releases/tag/v3.6.2
