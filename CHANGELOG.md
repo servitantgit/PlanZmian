@@ -6,7 +6,7 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/).
 
 ## [Unreleased]
 
-## [4.1.0] - 2026-12-23
+## [5.0.0] - 2026-12-23
 
 ### Fixed
 
@@ -343,8 +343,8 @@ Consolidates months of accumulated improvements around the v4.0 UI shell refacto
 
 Historia wcześniejszych wersji nie była śledzona.
 
-[Unreleased]: https://github.com/servitantgit/PlanZmian/compare/v4.1.0...HEAD
-[4.1.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v4.1.0
+[Unreleased]: https://github.com/servitantgit/PlanZmian/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v5.0.0
 [4.0.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v4.0.0
 [3.7.0]: https://github.com/servitantgit/PlanZmian/releases/tag/v3.7.0
 [3.6.2]: https://github.com/servitantgit/PlanZmian/releases/tag/v3.6.2
