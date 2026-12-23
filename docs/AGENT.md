@@ -608,7 +608,7 @@ Rules:
 - `gillette_prefs_v1`
 - `gillette_sync_meta`
 
-Google Drive token and session keys are also local. Never commit actual localStorage data.
+Google Drive access token + expiry (`grafik_drive_token`, `grafik_drive_token_expiry`) live in `sessionStorage` only — a legacy `localStorage` copy is migrated once at load and then deleted, and both storages are cleared on 401/logout. The session marker, e-mail, granted scope and file id stay in `localStorage` so silent refresh keeps working after a restart. Never commit actual localStorage data.
 
 ### 7.5 Privacy Mode
 

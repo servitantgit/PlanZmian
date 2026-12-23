@@ -26,6 +26,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
       - name: Show Node version
         run: node --version
@@ -33,6 +34,9 @@ jobs:
       # No npm needed — catches missing login button, duration order, OT fields
       - name: Smoke checks
         run: node tools/smoke-check.js
+
+      - name: i18n audit
+        run: node tools/i18n-audit.js
 
       - name: Run unit tests
         id: tests
@@ -87,9 +91,10 @@ jobs:
           reporter: java-junit
           fail-on-error: false
 
-      # Optional: only the clean duration contract modules (does not block merge if npm is slow)
+      - name: Install dev dependencies
+        run: npm ci --no-fund --no-audit
+
+      # Blocking, but scoped to the clean duration contract modules for now;
+      # widen the file set only once the wider warnings are known/cleaned.
       - name: ESLint (duration contract modules)
-        continue-on-error: true
-        run: |
-          npm install --no-fund --no-audit
-          npx eslint js/duration.js js/overtime-logic.js js/smart-popup.js js/schedules/_core.js --max-warnings 20
+        run: npx eslint js/duration.js js/overtime-logic.js js/smart-popup.js js/schedules/_core.js --max-warnings 20
